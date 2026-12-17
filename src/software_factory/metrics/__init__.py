@@ -131,7 +131,7 @@ def breakdown(reports, replays):
     reports = list(reports)
     groups = {"live": [], "scripted": [], "unknown": []}
     for report in reports:
-        groups[generation_type(report)].append(report)
+        groups.setdefault(generation_type(report), []).append(report)
     rows = list(replays)
     completed = [r for r in rows if "matches" in r]
     return {

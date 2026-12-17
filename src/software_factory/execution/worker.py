@@ -7,7 +7,8 @@ from pathlib import Path
 
 from ..agents import LIVE_AGENTS, ScriptedAgent
 from ..artifacts import Run, now
-from ..models import Task, Verification
+from ..harness.config import parse, pin
+from ..models import Task
 from .runner import checked, deliver
 
 
@@ -23,9 +24,12 @@ def execute(run: Run):
     signal.alarm(r["run_timeout_seconds"])
     try:
         task = Task.load(checked(run.path / "task.toml", r["task_sha256"]))
-        spec = Verification.load(
-            checked(run.path / "verification.toml", r["verification_sha256"])
+        spec = parse(
+            checked(
+                run.path / "verification.toml", r["verification_sha256"]
+            ).read_bytes()
         )
+        pin(run, spec)
         tests = checked(run.path / "acceptance.py", r["tests_sha256"])
         if r["agent"] in LIVE_AGENTS:
             provider = LIVE_AGENTS[r["agent"]]

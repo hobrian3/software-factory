@@ -4,9 +4,10 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .. import replay, verification, workspace
+from .. import harness, replay, verification, workspace
 from ..agents import Agent
 from ..artifacts import Run, write
+from ..harness.config import Harness
 from ..models import Request, Task, Verification
 from ..test_quality import flags, test_path
 from ..verification import image_id
@@ -31,22 +32,45 @@ def is_documentation(name: str) -> bool:
     )
 
 
+def propose(run, agent, request, repair_of):
+    report = run.report
+    run.event(
+        "generating",
+        attempt=request.attempt,
+        feedback_bytes=len(request.feedback.encode()),
+    )
+    called = time.monotonic()
+    try:
+        return agent.propose(request, report.get("agent_timeout_seconds", 300))
+    finally:
+        report.setdefault("agent_calls", []).append(
+            dict(
+                attempt=request.attempt,
+                review_repair_of=repair_of,
+                duration_seconds=round(time.monotonic() - called, 3),
+                usage=getattr(agent, "usage", None),
+            )
+        )
+
+
 def deliver(
     run: Run,
     repo: Path,
     task: Task,
-    spec: Verification,
+    spec: Verification | Harness,
     tests: Path,
     agent: Agent,
     retries: int,
 ):
     report = run.report
-    image = image_id(report.get("image_id", spec.image))
+    image = (
+        spec.image
+        if isinstance(spec, Harness)
+        else image_id(report.get("image_id", spec.image))
+    )
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "source"
         base = workspace.snapshot(repo, root, report.get("base_commit"))
-        suite = Path(tmp) / "test_acceptance.py"
-        suite.write_bytes(tests.read_bytes())
         report.update(
             task_kind=task.kind,
             base_commit=base,
@@ -56,15 +80,32 @@ def deliver(
         )
         run.save()
         if task.kind == "functional" and "baseline" not in report:
+            workspace.prepare_source(root)
             run.event("checking_baseline")
-            baseline = verification.verify(
-                root, spec, suite, image, spec.timeout_seconds
-            )
+            if isinstance(spec, Harness):
+                baseline = harness.verify(root, spec, run.path, run.path / "baseline")
+                acceptance = [
+                    c
+                    for c in baseline["project_checks"]
+                    if c["name"] in ("browser", "data")
+                ]
+                if any(c["exit_code"] in (124, 125, 126, 127) for c in acceptance):
+                    raise RuntimeError(
+                        "Check baseline runtime dependencies and timeout limits"
+                    )
+                already_passes = all(c["status"] == "passed" for c in acceptance)
+            else:
+                suite = Path(tmp) / "test_acceptance.py"
+                suite.write_bytes(tests.read_bytes())
+                baseline = verification.verify(
+                    root, spec, suite, image, spec.timeout_seconds
+                )
+                already_passes = baseline["status"] == "passed"
             write(run.path / "baseline.json", baseline)
             if baseline["status"] == "timeout":
                 raise RuntimeError("Baseline verification timed out")
             report["baseline"] = {k: v for k, v in baseline.items() if k != "output"}
-            if baseline["status"] != "failed":
+            if already_passes:
                 run.finish(
                     "failed",
                     failure_class="terminal",
@@ -79,24 +120,25 @@ def deliver(
             for a in attempts
             if a.get("patch_sha256") and a["status"] == "failed"
         }
+        # A blocked verifier may leave a saved patch without a completed check.
+        pending = report.get("patch_attempt", 0) > len(attempts)
+        if "patch_sha256" in report:
+            saved = checked(
+                run.path
+                / "attempts"
+                / f"{report['patch_attempt']:03d}"
+                / "change.patch",
+                report["patch_sha256"],
+            )
+            workspace.git(root, "apply", "--index", str(saved.resolve()))
         if attempts:
-            last = attempts[-1]
-            feedback = last.get("feedback", "")
-            if "patch_sha256" in report:
-                patch = checked(
-                    run.path
-                    / "attempts"
-                    / f"{report['patch_attempt']:03d}"
-                    / "change.patch",
-                    report["patch_sha256"],
-                )
-                workspace.git(root, "apply", "--index", str(patch.resolve()))
-            if last["status"] == "repeated":
+            feedback = attempts[-1].get("feedback", "")
+            if attempts[-1]["status"] == "repeated":
                 run.finish("failed", failure_class="terminal")
                 return
         while True:
             repair_of = None
-            if attempts and attempts[-1]["status"] == "passed":
+            if not pending and attempts and attempts[-1]["status"] == "passed":
                 repair = gate(run)
                 if not repair:
                     run.finish("passed")
@@ -108,35 +150,27 @@ def deliver(
             start = time.monotonic()
             folder = run.path / "attempts" / f"{number:03d}"
             folder.mkdir(parents=True, exist_ok=True)
-            run.event(
-                "generating", attempt=number, feedback_bytes=len(feedback.encode())
-            )
-            request = Request(
-                task=task,
-                sources=workspace.context(root, task),
-                attempt=number,
-                feedback=feedback,
-            )
             try:
-                called = time.monotonic()
-                try:
-                    proposal = agent.propose(
-                        request, report.get("agent_timeout_seconds", 300)
+                if pending:
+                    patch = saved.read_bytes()
+                    repair_of = report["agent_calls"][-1]["review_repair_of"]
+                    pending = False
+                else:
+                    request = Request(
+                        task=task,
+                        sources=workspace.context(root, task),
+                        attempt=number,
+                        feedback=feedback,
                     )
-                finally:
-                    report.setdefault("agent_calls", []).append(
-                        dict(
-                            attempt=number,
-                            review_repair_of=repair_of,
-                            duration_seconds=round(time.monotonic() - called, 3),
-                            usage=getattr(agent, "usage", None),
-                        )
+                    proposal = propose(run, agent, request, repair_of)
+                    patch = workspace.apply(
+                        root,
+                        task,
+                        proposal,
+                        protect_checks=isinstance(spec, Harness) or bool(spec.checks),
                     )
-                patch = workspace.apply(
-                    root, task, proposal, protect_checks=bool(spec.checks)
-                )
-                if not patch:
-                    raise ValueError("No changes from base commit")
+                    if not patch:
+                        raise ValueError("No changes from base commit")
             except subprocess.TimeoutExpired as exc:
                 if exc.cmd[0] == "git":
                     raise
@@ -147,13 +181,23 @@ def deliver(
                     "output": "Return a valid, non-empty change to unique allowed text files only.",
                 }
             else:
-                (folder / "change.patch").write_bytes(patch)
                 digest = hashlib.sha256(patch).hexdigest()
                 changed_files = (
                     workspace.git(root, "diff", "--cached", "--name-only", "-z")
                     .decode()
                     .split("\0")[:-1]
                 )
+                if digest != report.get("patch_sha256"):
+                    report.pop("manifest_sha256", None)
+                    (run.path / "manifest.json").unlink(missing_ok=True)
+                report.update(
+                    patch="change.patch",
+                    patch_sha256=digest,
+                    patch_attempt=number,
+                    changed_files=changed_files,
+                )
+                (run.path / "change.patch").write_bytes(patch)
+                (folder / "change.patch").write_bytes(patch)
                 docs_only = all(map(is_documentation, changed_files))
                 warnings = {}
                 for name in changed_files:
@@ -188,23 +232,15 @@ def deliver(
                         "output": "Previously failed candidate",
                     }
                 else:
+                    run.save()
+                    workspace.prepare_source(root)
                     run.event("verifying", attempt=number)
-                    result = verification.verify_candidate(root, spec, suite, image)
+                    result = harness.verify_candidate(root, spec, tests, folder, image)
                     if result["status"] == "failed":
                         failed.add(digest)
                 if warnings:
                     result["test_quality_flags"] = warnings
                 result["patch_sha256"] = digest
-                if digest != report.get("patch_sha256") and "exit_code" not in result:
-                    report.pop("manifest_sha256", None)
-                    (run.path / "manifest.json").unlink(missing_ok=True)
-                report.update(
-                    patch="change.patch",
-                    patch_sha256=digest,
-                    patch_attempt=number,
-                    changed_files=changed_files,
-                )
-                (run.path / "change.patch").write_bytes(patch)
             if repair_of:
                 result["review_repair_of"] = repair_of
             feedback = result.pop("output")

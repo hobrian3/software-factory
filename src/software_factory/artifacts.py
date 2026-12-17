@@ -59,7 +59,16 @@ class Run:
         if not report:
             self.path.mkdir(mode=0o700, parents=True)
 
-    def enqueue(self, task: bytes, profile: bytes, tests: bytes, **settings):
+    def enqueue(
+        self,
+        task: bytes,
+        profile: bytes,
+        tests: bytes,
+        *,
+        extra_inputs=None,
+        local=False,
+        **settings,
+    ):
         for name, filename, data in (
             ("task", "task.toml", task),
             ("verification", "verification.toml", profile),
@@ -67,7 +76,14 @@ class Run:
         ):
             (self.path / filename).write_bytes(data)
             self.report[name + "_sha256"] = hashlib.sha256(data).hexdigest()
-        self.transition("queued", **settings)
+        for key, data in (extra_inputs or {}).items():
+            if key not in ("cases.json", "approved.png"):
+                raise ValueError("Unexpected input")
+            (self.path / key).write_bytes(data)
+            self.report.setdefault("extra_inputs", {})[key] = hashlib.sha256(
+                data
+            ).hexdigest()
+        self.transition("verifying" if local else "queued", **settings)
 
     @classmethod
     def load(cls, out, db, run_id):

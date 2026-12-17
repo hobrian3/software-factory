@@ -263,3 +263,43 @@ def test_status_json(factory, tmp_path):
         "STATUS",
         "TASK",
     ]
+
+
+def test_resume_rechecks_saved_candidate_without_regeneration(
+    factory, repo, example, monkeypatch
+):
+    monkeypatch.setattr(runner, "image_id", lambda _: "fixed")
+    monkeypatch.setattr(
+        runner.verification,
+        "verify",
+        lambda *_: dict(status="failed", output="baseline"),
+    )
+    seen = []
+
+    def check(root, *args):
+        seen.append((root / "processor.py").read_bytes())
+        if len(seen) == 1:
+            raise RuntimeError("Verifier unavailable")
+        return dict(status="passed", exit_code=0, duration_seconds=0, output="")
+
+    monkeypatch.setattr(runner.verification, "verify_candidate", check)
+    key = factory(
+        "run",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--demo",
+        "--max-retries",
+        "0",
+        code=3,
+    ).split()[1]
+    before = json.loads(factory("inspect", key))
+    assert before["patch_attempt"] == 1 and not before["attempts"]
+    factory("resume", key)
+    after = json.loads(factory("inspect", key))
+    assert (
+        after["status"] == "passed" and after["patch_sha256"] == before["patch_sha256"]
+    )
+    assert len(after["agent_calls"]) == len(after["attempts"]) == 1
+    assert len(seen) == 2 and seen[0] == seen[1]

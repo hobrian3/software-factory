@@ -1,0 +1,4 @@
+[
+  {"input": [], "expected": []},
+  {"input": [null, {"id": "a"}, {"id":"a","type":"x","payload":{}}, {"id":"a","type":"y","payload":{}}], "expected":[{"id":"a","type":"x","payload":{}}]}
+]

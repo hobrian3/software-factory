@@ -21,8 +21,9 @@ from .evaluation import CASES, experiment, validate
 from .evaluation.benchmark import CONFIGS, compare
 from .execution.review import evaluate
 from .execution.worker import drain
+from .harness.config import PRESETS, Harness, inputs, parse, project_checks
 from .metrics import breakdown
-from .models import Task, Verification
+from .models import Task
 from .replay import bundle, reverify
 from .skills import skills
 from .workspace import git, safe_file
@@ -84,6 +85,14 @@ def outcome(run: Run):
     if state == "blocked":
         raise typer.Exit(3)
     if state == "failed":
+        if run.report.get("manifest_sha256"):
+            last = run.report["attempts"][-1]
+            if last.get("feedback"):
+                typer.echo(last["feedback"][:500], err=True)
+            typer.echo(
+                f"Recheck the saved candidate with factory replay {run.path.name}",
+                err=True,
+            )
         raise typer.Exit(1)
 
 
@@ -162,23 +171,22 @@ def run(
                 raise ValueError("No project checks configured")
             for name in names:
                 policy += f'\n[[checks]]\nname = "{name}"\ncommand = {json.dumps(PRESETS[name])}\n'.encode()
-        spec = Verification.model_validate(tomllib.loads(policy.decode()))
-        tests = (verification.parent / spec.tests).resolve(strict=True)
-        if any(
-            path.resolve().is_relative_to(repo) for path in (out, tests, verification)
-        ):
+        spec = parse(policy)
+        if isinstance(spec, Harness) and not (spec.browser or spec.data):
+            raise ValueError("Independent tasks require browser or data acceptance")
+        files = inputs(verification, spec, repo)
+        if any(path.resolve().is_relative_to(repo) for path in (out, verification)):
             raise ValueError(
                 "Keep verification and artifacts outside the target repository"
             )
-        if not tests.is_file() or tests.suffix != ".py":
-            raise ValueError("Expected a trusted pytest file")
         base = revision(repo)
         with closing(connect(out)) as db:
             record = Run(out, db)
             record.enqueue(
                 task.read_bytes(),
                 policy,
-                tests.read_bytes(),
+                files.pop("acceptance.py"),
+                extra_inputs=files,
                 repo=str(repo),
                 task_id=definition.id,
                 agent_model=agent_model,
@@ -257,9 +265,11 @@ def read_run(out, run_id):
 
 
 @contextmanager
-def operation(name):
+def operation(name, *, as_json=False):
     try:
         yield
+    except typer.Exit:
+        raise
     except (
         OSError,
         RuntimeError,
@@ -270,7 +280,11 @@ def operation(name):
         KeyError,
         TypeError,
     ) as exc:
-        typer.echo(f"{name} unavailable: {str(exc)[:500]}", err=True)
+        message = f"{name} unavailable: {str(exc)[:500]}"
+        if as_json:
+            typer.echo(json.dumps({"status": "unavailable", "error": message}))
+        else:
+            typer.echo(message, err=True)
         raise typer.Exit(2) from exc
 
 
@@ -442,7 +456,10 @@ def verify_bundle(path: Path, sha256: str | None = None, repo: Path | None = Non
             missing.append("repository containing " + m.base_commit)
         else:
             bundle.reconstruct(m, folder, repo)
-        if m.environment != bundle.environment() or m.controller != bundle.controller():
+        if (
+            not bundle.compatible(m.environment, bundle.environment())
+            or m.controller != bundle.controller()
+        ):
             missing.append("matching verifier environment")
         if "image.tar" not in m.artifacts and not bundle.available(m.image_id):
             missing.append(m.image_id)
@@ -516,30 +533,6 @@ def worker(out: Output = DEFAULT):
         drain(out, db)
 
 
-PRESETS = {
-    "unittest": ["python", "-m", "unittest"],
-    "pytest": ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"],
-    "ruff-check": ["ruff", "check", "."],
-    "ruff-format": ["ruff", "format", "--check", "."],
-}
-
-
-def project_checks(repo: Path) -> list[str]:
-    config = safe_file(repo, ".factory/config.toml")
-    if config.stat().st_size > 4096:
-        raise ValueError("Project configuration exceeds 4 KiB")
-    data = tomllib.loads(config.read_text())
-    checks = data.get("checks")
-    if (
-        set(data) != {"checks"}
-        or not isinstance(checks, list)
-        or any(not isinstance(name, str) or name not in PRESETS for name in checks)
-        or len(set(checks)) != len(checks)
-    ):
-        raise ValueError("Expected a unique list of built-in check names")
-    return checks
-
-
 @app.command()
 def onboard(
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
@@ -554,12 +547,101 @@ def onboard(
             config.parent.mkdir(exist_ok=True)
             with config.open("x") as f:
                 print("checks = " + json.dumps(info["suggested_checks"]), file=f)
-        checks = project_checks(repo) if config.exists() else info["suggested_checks"]
-        info.update(
-            head=head,
-            configured=config.exists(),
-            commands={name: PRESETS[name] for name in checks},
-        )
+        info.update(head=head, configured=config.exists())
+        if config.exists() and "harness" in tomllib.loads(config.read_text()):
+            spec = parse(config.read_bytes())
+            info.update(
+                capabilities=spec.capabilities,
+                commands={job.name: job.command for job in spec.commands},
+            )
+        else:
+            checks = (
+                project_checks(repo) if config.exists() else info["suggested_checks"]
+            )
+            info["commands"] = {name: PRESETS[name] for name in checks}
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise typer.BadParameter(str(exc)) from exc
+
+
+@app.command()
+def diff(run_id: str, out: Output = DEFAULT):
+    """Print the saved patch after checking its digest."""
+    from .replay import read_checked
+
+    with operation("Diff"):
+        run = read_run(out, run_id)
+        typer.echo(
+            read_checked(run.path / "change.patch", run.report["patch_sha256"]),
+            nl=False,
+        )
+
+
+@app.command()
+def verify(
+    repo: Path = Path("."),
+    task: Path | None = None,
+    verification: Path | None = None,
+    capability: Literal["browser", "commands", "data"] | None = None,
+    as_json: bool = typer.Option(False, "--json"),
+    out: Output = DEFAULT,
+):
+    """Verify Git working tree edits against committed development checks or external acceptance."""
+    from .harness.local import local
+
+    repo = repo.resolve()
+    if out.resolve().is_relative_to(repo):
+        raise typer.BadParameter("Keep state outside the repository")
+    with operation("Verification", as_json=as_json), closing(connect(out)) as db:
+        run = local(
+            out,
+            db,
+            repo,
+            revision(repo),
+            task,
+            verification or (task.parent / "verification.toml" if task else None),
+            capability,
+        )
+        result = run.report["attempts"][0]
+        rerun = f"factory replay {run.path.name}"
+        if as_json:
+            typer.echo(
+                json.dumps({**run.report, "artifacts": str(run.path), "rerun": rerun})
+            )
+        else:
+            if result.get("feedback"):
+                typer.echo(result["feedback"])
+            for check in result.get("project_checks", []):
+                typer.echo(
+                    f"{check['name']} {check['status']} (exit {check['exit_code']})"
+                )
+            typer.echo(
+                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}"
+            )
+        if result["status"] != "passed":
+            raise typer.Exit(1)
+
+
+@app.command()
+def doctor(repo: Path = Path("."), verification: Path | None = None):
+    """Check Git, local images and optional Chromium launch without a model."""
+    from .harness import browser_check
+    from .harness.config import resolve
+    from .harness.local import policy
+    from .verification import image_id
+
+    repo = repo.resolve()
+    with operation("Doctor"):
+        data = {"head": revision(repo)}
+        subprocess.run(["docker", "info"], capture_output=True, timeout=10, check=True)
+        if verification or (repo / ".factory/config.toml").exists():
+            path, _, spec = policy(repo, verification, None)
+            inputs(path, spec, repo, development=not verification)
+            if isinstance(spec, Harness):
+                data["images"] = {}
+                resolve(spec, data["images"])
+                if spec.browser:
+                    data["browser"] = browser_check(spec, None)
+            else:
+                data["image"] = image_id(spec.image)
+        typer.echo(json.dumps(data))

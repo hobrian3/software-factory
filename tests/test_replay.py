@@ -206,3 +206,17 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
     assert "manifest_sha256" not in report
     assert not (tmp_path / "state" / key / "manifest.json").exists()
     assert "No verified candidate" in factory("replay", key, code=2)
+
+
+@pytest.mark.parametrize("previous", ["0.4.0.dev0", "0.5.0.dev0"])
+def test_stable_version_still_checks_environment(previous):
+    old = {
+        "packages": {"software-factory": previous, "pytest": "9"},
+        "verifier_sha256": "original",
+    }
+    new = {**old, "packages": {**old["packages"], "software-factory": "0.5.0"}}
+    assert replay.compatible(old, new)
+    assert not replay.compatible(old, {**new, "verifier_sha256": "changed"})
+    assert not replay.compatible(
+        old, {**new, "packages": {**new["packages"], "pytest": "10"}}
+    )

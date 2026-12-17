@@ -1,5 +1,6 @@
 import os
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import typer
@@ -23,6 +24,7 @@ def _manage(action: str):
         else Path(sys.prefix) / "skills"
     )
     destination = Path.home() / ".agents/skills"
+    typer.echo("Packaged skills " + version("software-factory"))
     failed = False
     for name in NAMES:
         target = source / name
@@ -39,7 +41,7 @@ def _manage(action: str):
                     status = "uninstalled"
             elif os.path.lexists(link):
                 status = "conflict"
-            elif action == "install":
+            elif action in ("install", "sync"):
                 destination.mkdir(parents=True, exist_ok=True)
                 link.symlink_to(target, target_is_directory=True)
                 status = "installed"
@@ -74,3 +76,9 @@ def list_skills():
 def uninstall():
     """Remove only links pointing directly to this factory's skills."""
     _manage("uninstall")
+
+
+@skills.command()
+def sync():
+    """Restore missing links and leave custom entries untouched."""
+    _manage("sync")

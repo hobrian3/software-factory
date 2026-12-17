@@ -23,6 +23,8 @@ from ..review_result import ReviewResult
 
 def prepare(run: Run, *, standalone: bool):
     m = replay.recorded_manifest(run, running=not standalone)
+    if run.report.get("execution_type") == "verification":
+        raise ValueError("Review requires an agent task with a saved proposal")
     r = run.report
     if (
         m["original"]["status"] != "passed"
@@ -44,6 +46,8 @@ def prepare(run: Run, *, standalone: bool):
         saved = Path(tmp) / "change.patch"
         saved.write_bytes(patch)
         workspace.git(root, "apply", "--index", str(saved))
+        if "file_mode" in m:
+            workspace.prepare_source(root, m["file_mode"])
         if replay.tree_hash(root) != m["candidate_sha256"]:
             raise ValueError("Review candidate tree mismatch")
         candidate = workspace.context(root, task)
@@ -54,7 +58,9 @@ def prepare(run: Run, *, standalone: bool):
         diff=patch.decode(),
         original=original,
         candidate=candidate,
-        verification=m["original"],
+        verification={"status": "passed", "exit_code": 0}
+        if "harness" in m
+        else m["original"],
     )
 
 

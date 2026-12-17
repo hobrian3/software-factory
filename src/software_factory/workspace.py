@@ -36,6 +36,18 @@ def snapshot(repo: Path, root: Path, base: str | None = None) -> str:
     return base
 
 
+def prepare_source(root: Path, mode=0o644):
+    """Make the disposable tree readable by the container UID, regardless of host umask."""
+    for directory, dirs, files in os.walk(root):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        Path(directory).chmod(0o755)
+        for name in files:
+            path = Path(directory) / name
+            if not path.is_symlink() and path.is_file():
+                path.chmod(mode | (0o111 if path.stat().st_mode & 0o100 else 0))
+
+
 def safe_file(root: Path, name: str) -> Path:
     file = root / name
     if (
