@@ -30,6 +30,25 @@ def ready(url, seconds):
     return False
 
 
+def origin(url):
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname, parts.port or 80
+
+
+def restrict_origin(context, url):
+    approved = origin(url)
+
+    context.route(
+        "**/*",
+        lambda route: (
+            route.continue_()
+            if origin(route.request.url) == approved
+            else route.abort()
+        ),
+    )
+    context.route_web_socket("**/*", lambda ws: ws.close())
+
+
 def trace(context):
     # Retain timing and action names. Drop request bodies, URLs, arguments and resources.
     context.tracing.stop(path="/tmp/raw.zip")
@@ -82,7 +101,17 @@ def main():
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as engine:
-        browser = engine.chromium.launch(headless=config["headless"])
+        # Playwright routes only the first request in a redirect chain. Apply
+        # the allowlist at Chromium's network layer for every hop and popup.
+        args = []
+        if url:
+            target = urlsplit(url)
+            args = [
+                "--proxy-server=http://blocked.invalid:80",
+                "--host-resolver-rules=MAP blocked.invalid ~NOTFOUND",
+                f"--proxy-bypass-list=<-loopback>;{target.scheme}://{target.netloc}",
+            ]
+        browser = engine.chromium.launch(headless=config["headless"], args=args)
         identity = {
             "chromium": browser.version,
             "playwright": version("playwright"),
@@ -127,15 +156,7 @@ def main():
                 service_workers="block",
             )
             context.set_default_timeout(config["timeout"])
-            context.route(
-                "**/*",
-                lambda route: (
-                    route.continue_()
-                    if urlsplit(route.request.url)[:2] == urlsplit(url)[:2]
-                    else route.abort()
-                ),
-            )
-            context.route_web_socket("**/*", lambda ws: ws.close())
+            restrict_origin(context, url)
             if config["tracing"] != "never":
                 context.tracing.start()
             page = context.new_page()
@@ -152,7 +173,7 @@ def main():
             prefix = str(index)
             try:
                 response = page.goto(url)
-                assert response and response.ok
+                assert response and response.ok and origin(page.url) == origin(url)
                 if test:
                     if test(page) is not None:
                         raise ValueError("Expected synchronous assertions")
@@ -169,6 +190,7 @@ def main():
                             diff.save(buf, "PNG")
                             save(prefix + "-diff.png", buf.getvalue())
                         raise AssertionError()
+                assert origin(page.url) == origin(url)
                 outcomes[name] = "passed"
             except Exception as exc:
                 outcomes[name] = type(exc).__name__

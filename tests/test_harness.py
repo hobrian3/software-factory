@@ -434,3 +434,63 @@ def test_worker_validation_error_is_private(tmp_path):
     for path in run.path.glob("*"):
         if path.name != "verification.toml":
             assert secret.encode() not in path.read_bytes()
+
+
+@pytest.mark.docker
+def test_browser_origins(repo, tmp_path):
+    (repo / "server.py").write_text("""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        port = self.server.server_port
+        if port == 8001:
+            print("ForeignRequestError", flush=True)
+        if self.path in ("/same", "/foreign", "/chain"):
+            self.send_response(302)
+            self.send_header("Location", {
+                "/same": "/ok", "/chain": "/foreign",
+                "/foreign": "http://127.0.0.1:8001/ok",
+            }[self.path])
+        else:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<title>ready</title>")
+
+Thread(target=HTTPServer(("127.0.0.1", 8001), Handler).serve_forever, daemon=True).start()
+HTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+""")
+    (tmp_path / "acceptance.py").write_text("""
+def test_allowed(page):
+    page.goto("http://127.0.0.1:8000/same")
+    assert page.title() == "ready"
+
+def test_redirect(page):
+    page.goto("http://127.0.0.1:8000/chain")
+    assert page.title() == "ready"
+
+def test_popup(page):
+    with page.expect_popup() as popup:
+        page.evaluate("window.open('/chain')")
+    assert popup.value.title() == "ready"
+
+def test_navigation(page):
+    page.goto("http://127.0.0.1:8001/ok")
+    assert page.title() == "ready"
+""")
+    spec = Profile.load(WEB / "verification.toml").harness
+    spec.application.start = ["python", "server.py"]
+    spec.browser.baseline = None
+    spec.browser.screenshots = spec.browser.tracing = "never"
+    result = harness.verify(repo, spec, tmp_path, tmp_path)
+    checks = result["project_checks"][0]["checks"]
+    assert checks["test_allowed"] == "passed"
+    assert checks["test_navigation"] != "passed"
+    assert checks["test_redirect"] != "passed"
+    assert checks["test_popup"] != "passed"
+    assert (
+        b"ForeignRequestError"
+        not in (tmp_path / "evidence/application.log").read_bytes()
+    )
