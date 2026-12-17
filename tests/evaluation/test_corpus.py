@@ -207,3 +207,37 @@ def test_calibration_findings_match_only_defects(case):
         outcome="tp", match=0, severity_correct=True
     )
     assert score(case, False, review)["outcome"] == "fp"
+
+
+@pytest.mark.docker
+def test_generated_probe_private_umask(tmp_path):
+    import subprocess
+    import sys
+
+    tests = tmp_path / "test_ids.py"
+    tests.write_text(
+        'from processor import process\ndef test_ids(): assert process(["a","A"]) == ["a","A"]\n'
+    )
+    tests.chmod(0o600)
+    before = tests.read_bytes()
+    result = subprocess.run(
+        [
+            str(Path(sys.executable).with_name("factory")),
+            "eval",
+            "run",
+            "--suite",
+            "identifiers",
+            "--tests",
+            tests,
+            "--out",
+            tmp_path / "state",
+        ],
+        capture_output=True,
+        text=True,
+        umask=0o077,
+        timeout=90,
+    )
+    report = json.loads(result.stdout)
+    assert result.returncode == 0, report["test_quality_flags"]
+    assert [r["generated_tests"] for r in report["rows"]] == ["failed", "passed"]
+    assert tests.stat().st_mode & 0o777 == 0o600 and tests.read_bytes() == before

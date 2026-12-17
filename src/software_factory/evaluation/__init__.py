@@ -133,6 +133,7 @@ def test_contract(execute):
         )
         if tests is not None:
             (root / "test_generated.py").write_bytes(tests)
+            workspace.prepare_source(root)
             check = Check(
                 name="generated",
                 command=[
