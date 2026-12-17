@@ -5,18 +5,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import ValidationError
-
-
-def error_message(exc):
-    # Legacy task and verification models also cross CLI and worker boundaries.
-    if isinstance(exc, ValidationError):
-        return "\n".join(
-            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
-            for error in exc.errors(include_input=False, include_context=False)
-        )
-    return str(exc)
-
 
 def now():
     return datetime.now(UTC).isoformat()

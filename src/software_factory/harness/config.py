@@ -13,7 +13,6 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
-from ..artifacts import error_message
 from ..models import Command, Model, Text, Verification
 from ..verification import image_id
 from ..workspace import safe_file
@@ -204,6 +203,16 @@ class Profile(Model, hide_input_in_errors=True):
     version: int = Field(ge=1, le=1)
     project: Project | None = None
     harness: Harness
+
+
+def error_message(exc):
+    # Legacy task and verification models also cross CLI and worker boundaries.
+    if isinstance(exc, ValidationError):
+        return "\n".join(
+            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_context=False)
+        )
+    return str(exc)
 
 
 def parse(raw: bytes):

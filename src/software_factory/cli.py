@@ -15,13 +15,20 @@ import typer
 
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
-from .artifacts import Run, connect, error_message, now, write
+from .artifacts import Run, connect, now, write
 from .discovery import discover
 from .evaluation import CASES, experiment, validate
 from .evaluation.benchmark import CONFIGS, compare
 from .execution.review import evaluate
 from .execution.worker import drain
-from .harness.config import PRESETS, Harness, inputs, parse, project_checks
+from .harness.config import (
+    PRESETS,
+    Harness,
+    error_message,
+    inputs,
+    parse,
+    project_checks,
+)
 from .metrics import breakdown
 from .models import Task
 from .replay import bundle, reverify
