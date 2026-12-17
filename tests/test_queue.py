@@ -79,8 +79,9 @@ def test_pinned_checks(factory, repo, example, tmp_path, monkeypatch):
 
 def test_transient_timeout(factory, repo, example, monkeypatch):
     monkeypatch.setattr(runner, "image_id", lambda _: "local")
+    outcomes = iter(["failed", "passed"])
     monkeypatch.setattr(
-        runner, "verify", lambda *args: {"status": "passed", "output": "ok"}
+        runner, "verify", lambda *args: {"status": next(outcomes), "output": "ok"}
     )
     original = Mock.propose
 
@@ -170,3 +171,90 @@ def test_single_worker_and_recovery(factory, repo, example, tmp_path):
     factory("worker")
     report = json.loads(factory("inspect", key))
     assert report["status"] == "blocked" and report["error"] == "Worker interrupted"
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    ("kind", "file", "expected"),
+    [
+        ("functional", "README.md", "rejected"),
+        ("documentation", "README.md", "passed"),
+        ("documentation", "processor.py", "rejected"),
+        ("functional", "processor.py", "baseline_passed"),
+    ],
+)
+def test_task_evidence(factory, repo, tmp_path, kind, file, expected):
+    task = tmp_path / "task.toml"
+    task.write_text(f"""
+kind = "{kind}"
+id = "example"
+title = "Explain the input"
+description = "Document the event input format"
+allowed_paths = ["README.md", "processor.py"]
+acceptance_criteria = ["The README mentions an event array"]
+""")
+    (tmp_path / "verification.toml").write_text("""image = "python:3.12-slim"
+tests = "acceptance.py"
+command = ["python","-c","import json; print(json.dumps(open('README.md').read()))"]
+""")
+    target = "JSON" if expected == "baseline_passed" else "event array"
+    (tmp_path / "acceptance.py").write_text(
+        f"def test_input(execute):\n    assert {target!r} in execute(None)\n"
+    )
+    edits = [{"path": file, "content": "# Send an event array"}]
+    if file == "README.md" and kind == "functional":
+        edits.append(
+            {"path": "processor.py", "content": (repo / "processor.py").read_text()}
+        )
+    (tmp_path / "1.json").write_text(
+        json.dumps({"summary": "Update input guide", "files": edits})
+    )
+    key = factory(
+        "run",
+        "--repo",
+        repo,
+        "--task",
+        task,
+        "--fixtures",
+        tmp_path,
+        "--max-retries",
+        0,
+        code=int(expected != "passed"),
+    ).split()[1]
+    report = json.loads(factory("inspect", key))
+    if expected == "baseline_passed":
+        assert report["baseline"]["status"] == "passed"
+        assert report["attempts"] == []
+    else:
+        assert report["attempts"][0]["status"] == expected
+    assert (report["status"] == "passed") == (expected == "passed")
+
+
+def test_status_json(factory, tmp_path):
+    from contextlib import closing
+
+    from software_factory.artifacts import Run, connect
+
+    out = tmp_path / "other"
+    assert json.loads(factory("status", "--json")) == []
+    with closing(connect(out)) as db:
+        old = Run(out, db)
+        old.report["attempts"] = [{"feedback": "private"}, {}]
+        old.transition("blocked", task_id="a spaced task", error="private")
+        new = Run(out, db)
+        new.transition("queued", task_id="next")
+    assert json.loads(factory("status", "--json", "--out", out)) == [
+        dict(run_id=new.path.name, status="queued", task_id="next", attempt_count=0),
+        dict(
+            run_id=old.path.name,
+            status="blocked",
+            task_id="a spaced task",
+            attempt_count=2,
+        ),
+    ]
+    assert factory("status", "--out", out).splitlines()[0].split() == [
+        "RUN",
+        "ID",
+        "STATUS",
+        "TASK",
+    ]

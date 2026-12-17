@@ -1,0 +1,4 @@
+interface:
+  display_name: "Factory • Review"
+  short_description: "Check a patch against the original acceptance criteria"
+  default_prompt: "Use $factory-review to verify the selected patch and flag any acceptance criteria that still lack evidence."

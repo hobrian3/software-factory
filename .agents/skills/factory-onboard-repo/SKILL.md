@@ -1,0 +1,11 @@
+---
+name: factory-onboard-repo
+description: "Assess a new target repository for the software factory. Use before its first run to discover build and test commands, verify compatibility with the installed harness and propose one small pilot."
+---
+
+# Assess a new factory target
+
+1. Resolve the trusted CLI checkout and target Git root separately. Record HEAD, local changes, applicable AGENTS.md, entry points, dependency locks and CI. The factory sees committed files only. Keep the assessment read-only.
+2. Trace a synthetic input through the public interface. Compare it with [the task contract](../../../README.md#task-contract). Each `execute(data)` starts a fresh container in `/app`. It gets JSON on stdin and must exit zero with one JSON value across combined stdout and stderr. No network, installation step or writable source tree is available.
+3. Check that a trusted local image contains the dependencies. Use a disposable, restricted container for a baseline probe. For a text CLI, a trusted in-container driver may return the exit code and captured streams as JSON. Keep assertions in external pytest. Never import the target on the host.
+4. Distinguish commands inspected from commands run. Return **Ready for a pilot**, **Needs setup** or **Needs verifier support**, with evidence, one bounded task and a regression case. Do not submit work here.

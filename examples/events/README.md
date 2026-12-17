@@ -9,10 +9,10 @@ uv run --offline factory run --repo examples/events/.demo \
   --task examples/events/task.toml --verification examples/events/verification.toml
 ```
 
-The first fixture accepts blank IDs and invalid payloads. The second validates first, so an invalid occurrence cannot suppress a later valid event. The mock selects proposals by attempt number. It receives the same feedback as Codex but does not interpret it.
+The first fixture accepts blank IDs and invalid payloads. The second validates events before deduplication. The mock selects proposals by attempt number and ignores diagnostics.
 
-- With default retries, expect a [recovered run](reports/recovered.json).
-- Append `--max-retries 0` to preserve the [first failure](reports/exhausted.json) and exit 1.
+- With default retries, inspect the failed attempt and successful repair using `factory inspect RUN_ID`.
+- Append `--max-retries 0` to stop after the first failure and exit 1.
 - Append `--agent codex` for a live run after authentication. Generation may vary.
 
 ## Adding a file
@@ -22,9 +22,7 @@ uv run --offline factory run --repo examples/events/.demo \
   --task examples/events/count/task.toml --verification examples/events/count/verification.toml
 ```
 
-This [one-attempt run](reports/success.json) adds a command that counts events by type. The original processor is read-only context. Both examples use the same starting repository and can run in either order.
-
-Reports are snapshots of actual runs with local paths shortened. Commit timestamps, hashes, image IDs, timings and run IDs can vary locally.
+This task adds a command that counts events by type. The original processor is read-only context. Both examples use the same starting repository and can run in either order.
 
 ## Blocked task walkthrough
 
@@ -45,4 +43,4 @@ uv run --offline factory resume "$id"
 git -C examples/events/.demo apply --check "$FACTORY_HOME/$id/change.patch"
 ```
 
-The [resumed report](reports/resumed.json) retains the failed attempt, then records six passed checks. The JSONL log retains the blocked transition. Unset `FACTORY_HOME` to return to the default queue.
+The resumed report retains the failed attempt, then records six passed checks. The JSONL log retains the blocked transition. Unset `FACTORY_HOME` to return to the default queue.

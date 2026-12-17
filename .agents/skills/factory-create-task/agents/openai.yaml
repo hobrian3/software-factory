@@ -1,0 +1,4 @@
+interface:
+  display_name: "Factory • Create Task"
+  short_description: "Turn a requirement into a verifiable factory task"
+  default_prompt: "Use $factory-create-task to draft a task for the events CLI and validate it against the local factory schema."

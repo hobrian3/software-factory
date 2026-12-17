@@ -1,59 +1,30 @@
 # Architecture
 
-A local CLI persists tasks in SQLite and runs one at a time. The factory owns all state transitions and determines success. An agent can only propose file replacements.
+The operator controls the task, verification profile and acceptance suite. The agent proposes file replacements. The factory enforces scope, determines success and produces a patch for human review. Project-specific behavior belongs in external tasks and checks.
 
-```text
-operator task + verification profile + committed HEAD
-          |
-          v
-  independent Git clone <---- validated proposal <---- Codex or mock
-          |                                                 ^
-          v                                                 |
-  read-only candidate in Docker <--- JSON ---> trusted pytest controller
-          |                                    |            |
-          |                              failed checks -----+
-          v                                    |
-  cumulative patch + report <------------------+
-```
+## Verification
 
-## State and recovery
+Functional work requires independent evidence of changed behavior. Before generation, run the same trusted suite against the pinned base commit and require a failure. An already passing baseline ends the run without spending a proposal. A timeout or infrastructure error blocks it. Keep checks deterministic and exercise observable results. A failing baseline alone cannot establish that a check tests the right behavior.
 
-Each submission captures the repository root, commit, agent choice, budgets, task, verification profile and standalone test file. The SQLite row contains the current status and full JSON report. The run directory holds the captured inputs and patches. On execution the worker checks the input hashes and pins the resolved Docker image ID. Mock proposals are read on demand so an operator can supply a missing fixture.
+The factory classifies the cumulative Git diff, so listing an unchanged source file cannot disguise a documentation-only edit. Recognized documentation includes Markdown, MDX, reStructuredText, AsciiDoc, plain or `.txt` README, CHANGELOG, CONTRIBUTING and AUTHORS files, and `.txt` files under root `doc/` or `docs/`. Explicit documentation tasks skip the baseline and can change only these files. Every candidate must pass independent checks to qualify for review.
 
-A Linux file lock serializes workers per state directory without keeping a database transaction open while generating or verifying code. A worker processes queued rows in order. There is no background service. A subsequent worker marks abandoned running rows blocked after obtaining the lock.
-
-| State | Behavior |
-| --- | --- |
-| queued | Waiting for a worker |
-| running | One active generation and verification loop |
-| passed | Independent checks passed |
-| failed | Retry budget spent or an unsuccessful candidate repeated |
-| blocked | Missing input, agent process failure, infrastructure error, deadline or interrupted worker. Requires explicit resume |
-
-Bad proposals, failed assertions and attempt timeouts consume the bounded retry budget. An agent process exiting unsuccessfully may indicate an authorization issue and blocks the task. A blocked run releases the worker. Resume retains completed attempts, reapplies the last recorded cumulative patch after checking its digest, and returns the last diagnostics to the agent. An unfinished attempt can run again, including a model call. Resumption renews the wall-clock budget and preserves the attempt limit. The original commit and image must still be available.
-
-The state directory is trusted local storage. Use a private directory for each operator. SQLite is authoritative for status. Report files, logs and SQLite updates are separate writes, so a hard crash can leave partial artifacts. Reports include execution time across resumes, per-attempt and check durations, counts and failure classification.
-
-## Ownership and flow
-
-1. `cli.py` and `models.py` validate TOML, retry bounds and input locations. The operator owns the verification profile and test code. A task describes requirements and names files. It cannot configure execution privileges.
-2. `workspace.py` resolves HEAD, clones with `--no-local` and checks out that commit detached. No worktree registration or shared Git objects are needed. The only target operations are reads. A local clone can include history, so plan for sufficient disk space.
-3. `agents.py` accepts a request containing the task, current text context, attempt and previous diagnostics. The maximum source context is 256,000 bytes. Codex runs in a separate temporary directory in read-only mode with shell execution and hooks disabled. It receives a JSON schema. The mock loads the same response shape from disk.
-4. The runner checks the entire edit list against the exact allowlist before writing. Only unique regular text files are supported, with up to 128,000 bytes of replacement content per proposal. Existing executable modes are preserved. Git stages blobs without content filters. Each patch includes all accumulated changes from HEAD, including new files.
-5. `verification.py` resolves the local image to its ID. The runner copies the trusted test file once per run. An isolated Python invocation runs pytest with external plugin discovery and conftest loading disabled. The factory fixture starts a fresh Docker container per case. Pytest compares decoded JSON in the host process. A skipped suite or one that never runs the candidate cannot pass.
-6. `runner.py` feeds at most 4 KiB of diagnostics back after failure. Rejected proposals consume attempts. Repeating a previously failed patch ends the run. Agent or infrastructure failures stop the run. A Linux alarm bounds each execution (default 900 seconds). Agent calls default to 300 seconds and verification to 60 seconds. Cleanup may extend beyond the deadline.
-7. `artifacts.py` writes a private run directory with the input TOML, JSONL events, per-attempt results, cumulative patches and final JSON report. Compare the recorded commit, input hashes, test hash, image ID and patch hash when reproducing a run. Retain the matching test file and image separately. Model output can vary.
+The host runs a standalone pytest suite with plugin discovery and conftest loading disabled. The suite must exercise the container and cannot skip checks. Each call starts a fresh container. Only the operator's assertions decide whether the output is correct.
 
 ## Isolation and limits
 
-Trust the local operator, local Git installation and repository administrative configuration, factory environment, Docker daemon, verification image and standalone acceptance file. Review these inputs before running. Treat checked-in application source, instructions, proposals and candidate output as untrusted.
+Trust the local operator, Git administrative configuration, factory installation, Docker daemon, image and acceptance code. Treat repository content, proposed edits and candidate output as untrusted. Docker shares the host kernel. This design assumes one trusted operator.
 
-The only host bind mount visible to the candidate is the disposable source tree, read-only at `/app`. A temporary mount masks Git metadata. No test directory, Docker socket, model credentials or original working tree is mounted. The runner passes no host environment variables into the container. Use a clean image and avoid secrets in committed files. Diagnostic text can contain source fragments and test data and may be sent to the model during repair. Review artifacts before sharing.
+- A detached `git clone --no-local` keeps Git metadata independent. Allow disk space for repository history. Edits are limited to regular files without symlink traversal. The agent receives up to 256,000 bytes of source and may replace up to 128,000 bytes per proposal.
+- Codex runs separately in read-only mode with shell execution and hooks disabled. Failure feedback can include up to 4 KiB of diagnostics. Keep secrets out of source, test data, images and shared artifacts.
+- Candidate containers see only the disposable source tree mounted read-only at `/app`, with Git metadata masked. They receive no host credentials, Docker socket or external network. The factory never falls back to host execution.
+- Containers use UID/GID 65534, a read-only root, dropped capabilities, no privilege escalation, one CPU, 512 MiB memory, 64 processes, 32 MiB temporary storage and 64 KiB combined output per invocation. A timeout kills the pytest process group and requests container removal. A daemon outage can prevent cleanup.
 
-Containers run as UID/GID 65534 with a read-only root, no external network, no capabilities and no privilege escalation. Limits include one CPU, 512 MiB memory, 64 processes, a 32 MiB temporary filesystem and 64 KiB combined output per invocation. Verification uses a wall-clock timeout, kills the pytest process group on timeout and requests forced container removal. Normal exits use Docker auto-removal. There is no fallback to host execution.
+## State and recovery
 
-These controls target a single trusted operator on Linux. Docker shares the host kernel. A daemon outage or abrupt host termination can prevent cleanup. Run directories have no automatic retention policy. Acceptance tests demonstrate observed behavior on specific inputs and cannot establish general correctness. Review the patch before applying it.
+SQLite is authoritative for status. A Linux file lock serializes workers without holding a database transaction during generation or verification. A new worker marks abandoned running tasks blocked. Report files and SQLite writes are separate, so a crash can leave partial artifacts. Keep state private and manage retention locally.
 
-## Design influences
+Submission captures the commit and copies the task, profile and checks. The worker checks their hashes and pins the local image ID. Preserve the original commit and image for resume. Mock fixtures are read on demand so missing proposals can be supplied later.
 
-[Symphony](https://github.com/openai/symphony/blob/main/SPEC.md) informed workspace ownership and retry boundaries. [Pi](https://github.com/earendil-works/pi) informed the small adapter contract. [Open SWE](https://github.com/langchain-ai/open-swe) illustrates isolated implementation and feedback. [Dagger](https://github.com/dagger/dagger) inspired explicit container inputs. [Harness Engineering](https://openai.com/index/harness-engineering/) informed repository-local instructions and actionable feedback. None is a runtime dependency.
+- Invalid proposals, failed checks and attempt timeouts consume the retry budget (`--max-retries`, default 2, range 0–10). Repeating a failed patch or exhausting attempts ends the run.
+- Missing prerequisites, agent process errors and execution deadlines block the run and release the worker. Resume checks the previous patch digest, restores completed changes and returns the last diagnostics to the agent. An unfinished model call may run again.
+- Resume renews the execution deadline (`--timeout`, default 900 seconds) and preserves the attempt limit. Agent calls default to 300 seconds (`--agent-timeout`). Each suite defaults to 60 seconds (`timeout_seconds` in the profile). Cleanup can extend beyond the deadline.

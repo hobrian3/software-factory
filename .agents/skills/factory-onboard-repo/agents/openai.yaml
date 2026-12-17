@@ -1,0 +1,4 @@
+interface:
+  display_name: "Factory • Onboard a Repository"
+  short_description: "Check whether the factory can verify a new target"
+  default_prompt: "Use $factory-onboard-repo to assess this target repository and identify one small, verifiable pilot task."

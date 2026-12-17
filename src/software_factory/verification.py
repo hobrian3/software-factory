@@ -165,8 +165,10 @@ def verify(
             .replace(str(tests), "test_acceptance.py")
         )
         counts = Counter(results.read_text().splitlines() if results.exists() else [])
-        if code == 0 and (
-            not executed.exists() or not counts["passed"] or counts["skipped"]
+        if code in (0, 1) and (
+            not executed.exists()
+            or counts["skipped"]
+            or not counts["passed" if code == 0 else "failed"]
         ):
             raise RuntimeError(
                 "Acceptance suite must execute the candidate and pass without skips"

@@ -1,12 +1,13 @@
 # Working on Software Factory
 
-Start with [README.md](README.md) and [architecture](docs/architecture.md). Keep the runner synchronous and project logic under `examples/` or in external verification profiles.
+- [Setup, CLI and development checks](README.md) · [Task contract](README.md#task-contract)
+- [Isolation, verification and recovery](docs/architecture.md) · [Offline examples](examples/events/README.md)
 
-- Preserve the target working tree, index and Git metadata. Generate patches in disposable clones.
-- Keep agent credentials out of candidate execution. Fail closed if Docker or the selected image is unavailable.
-- Treat proposed paths, code and output as untrusted. Never import a target module on the host.
-- Keep trusted acceptance checks outside agent control. Never weaken checks to make a proposal pass.
-- Keep mock runs offline after bootstrap. Live model calls require explicit operator choice.
-- Never push, merge or deploy.
+Preserve the target and trusted checks. Never execute candidate code on the host, expose credentials, push, merge or deploy. Live model calls require explicit operator choice.
 
-Run `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. If Docker is unavailable, run `uv run pytest -m 'not docker'` and report the missing coverage. Add a regression test for each behavior change.
+Verify functional changes independently. Add a regression check for recurring mistakes. Update the closest existing guide for changes to contracts, constraints or procedures. Keep run evidence in private state.
+
+## Factory skills
+
+- [Assess a repository](.agents/skills/factory-onboard-repo/SKILL.md) · [Define a task](.agents/skills/factory-create-task/SKILL.md) · [Run one task](.agents/skills/factory-run/SKILL.md)
+- [Triage failures](.agents/skills/factory-triage/SKILL.md) · [Review a patch](.agents/skills/factory-review/SKILL.md) · [Improve the factory](.agents/skills/factory-self-improve/SKILL.md)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Factory • Triage"
+  short_description: "Find the first failure and preserve recovery options"
+  default_prompt: "Use $factory-triage to diagnose the latest blocked run and identify the smallest safe recovery step."

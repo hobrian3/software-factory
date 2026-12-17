@@ -1,0 +1,4 @@
+interface:
+  display_name: "Factory • Improve the Harness"
+  short_description: "Turn recurring factory failures into regression tasks"
+  default_prompt: "Use $factory-self-improve to compare recent failures and propose a reproducible regression task for the factory."

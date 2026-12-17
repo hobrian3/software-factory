@@ -39,8 +39,9 @@ def outcome(run: Run):
     typer.echo(
         f"{state} after {len(run.report['attempts'])} attempt(s). Artifacts in {run.path}"
     )
-    if state == "blocked":
+    if "error" in run.report:
         typer.echo(run.report["error"], err=True)
+    if state == "blocked":
         raise typer.Exit(3)
     if state == "failed":
         raise typer.Exit(1)
@@ -109,13 +110,24 @@ def run(
 
 
 @app.command()
-def status(out: Output = DEFAULT):
+def status(
+    out: Output = DEFAULT,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print run summaries as JSON.")
+    ] = False,
+):
     """List local runs, newest first."""
     with closing(connect(out)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("""SELECT id AS run_id, status,
+            json_extract(report, '$.task_id') AS task_id,
+            coalesce(json_array_length(report, '$.attempts'), 0) AS attempt_count
+            FROM tasks ORDER BY rowid DESC""")
+        if as_json:
+            typer.echo(json.dumps([dict(row) for row in rows]))
+            return
         typer.echo("RUN ID                            STATUS    TASK")
-        for key, state, task in db.execute(
-            "SELECT id,status,json_extract(report,'$.task_id') FROM tasks ORDER BY rowid DESC"
-        ):
+        for key, state, task, _ in rows:
             typer.echo(f"{key}  {state:9} {task}")
 
 

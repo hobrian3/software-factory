@@ -17,6 +17,18 @@ def checked(path: Path, digest: str):
     return path
 
 
+def is_documentation(name: str) -> bool:
+    path = Path(name.lower())
+    return (
+        path.suffix in {".md", ".mdx", ".markdown", ".rst", ".adoc", ".asciidoc"}
+        or (
+            path.stem in {"readme", "changelog", "contributing", "authors"}
+            and path.suffix in {"", ".txt"}
+        )
+        or (path.suffix == ".txt" and path.parts[0] in {"doc", "docs"})
+    )
+
+
 def deliver(
     run: Run,
     repo: Path,
@@ -34,12 +46,28 @@ def deliver(
         suite = Path(tmp) / "test_acceptance.py"
         suite.write_bytes(tests.read_bytes())
         report.update(
+            task_kind=task.kind,
             base_commit=base,
             agent_version=agent.version,
             image_id=image,
             verification_timeout_seconds=spec.timeout_seconds,
         )
         run.save()
+        if task.kind == "functional" and "baseline" not in report:
+            run.event("checking_baseline")
+            baseline = verify(root, spec, suite, image, spec.timeout_seconds)
+            write(run.path / "baseline.json", baseline)
+            if baseline["status"] == "timeout":
+                raise RuntimeError("Baseline verification timed out")
+            report["baseline"] = {k: v for k, v in baseline.items() if k != "output"}
+            if baseline["status"] != "failed":
+                run.finish(
+                    "failed",
+                    failure_class="terminal",
+                    error="Acceptance checks already pass on the base commit. Submit a task with a check that demonstrates the missing behavior.",
+                )
+                return
+            run.save()
         attempts = report["attempts"]
         feedback = ""
         failed = {
@@ -97,7 +125,23 @@ def deliver(
             else:
                 (folder / "change.patch").write_bytes(patch)
                 digest = hashlib.sha256(patch).hexdigest()
-                if digest in failed:
+                changed_files = (
+                    workspace.git(root, "diff", "--cached", "--name-only", "-z")
+                    .decode()
+                    .split("\0")[:-1]
+                )
+                docs_only = all(map(is_documentation, changed_files))
+                if task.kind == "functional" and docs_only:
+                    result = {
+                        "status": "rejected",
+                        "output": "Functional tasks require a behavioral change beyond documentation.",
+                    }
+                elif task.kind == "documentation" and not docs_only:
+                    result = {
+                        "status": "rejected",
+                        "output": "Documentation tasks may only change documentation files.",
+                    }
+                elif digest in failed:
                     result = {
                         "status": "repeated",
                         "output": "Previously failed candidate",
@@ -112,11 +156,7 @@ def deliver(
                     patch="change.patch",
                     patch_sha256=digest,
                     patch_attempt=number,
-                    changed_files=workspace.git(
-                        root, "diff", "--cached", "--name-only", "-z"
-                    )
-                    .decode()
-                    .split("\0")[:-1],
+                    changed_files=changed_files,
                 )
                 (run.path / "change.patch").write_bytes(patch)
             feedback = result.pop("output")

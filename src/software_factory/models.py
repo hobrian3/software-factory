@@ -1,6 +1,6 @@
 import tomllib
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
@@ -18,6 +18,7 @@ class Model(BaseModel):
 
 
 class Task(Model):
+    kind: Literal["functional", "documentation"] = "functional"
     id: Text
     title: Text
     description: Text

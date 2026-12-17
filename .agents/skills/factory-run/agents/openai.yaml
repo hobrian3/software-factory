@@ -1,0 +1,4 @@
+interface:
+  display_name: "Factory • Run Task"
+  short_description: "Execute one scoped task and capture its evidence"
+  default_prompt: "Use $factory-run to run the specified task once in the configured isolated workspace and report the result."
