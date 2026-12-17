@@ -9,6 +9,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from uuid import uuid4
 
+from ..workspace import prepare_source
 from . import container_command, project_check
 
 
@@ -51,6 +52,8 @@ def acceptance(root, spec, suite, image):
             folder / name,
             ignore=shutil.ignore_patterns("__pycache__"),
         )
+    # Only the disposable bind mount needs to be readable by the container UID.
+    prepare_source(folder, mode=0o444)
     name = "factory-" + uuid4().hex
     command = container_command(
         folder, image, name, ["python", "-I", "-B", "-S", "/app/controller.py"]

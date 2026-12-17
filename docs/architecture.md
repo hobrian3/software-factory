@@ -149,6 +149,6 @@ The v1 USTAR archive contains a checksummed manifest, task, cumulative patch, ef
 
 Bundle replay runs imported pytest code in a restricted container separate from the candidate. The factory supplies the pytest libraries and forwards bounded JSON over standard streams. Each invocation gets a fresh candidate container. The image must provide a compatible `python` interpreter. The host verifier, controller and dependency fingerprints must match. An imported suite can misrepresent its own results, so review the criteria independently.
 
-Bundle replay can exit 2 with “Invalid sandbox response or incompatible Python image” under `umask 077`. The temporary controller files can be unreadable by the container user. Keep original run state for local replay. Do not relax permissions on private evidence.
+The factory prepares the disposable controller and source mounts inside a private temporary directory, even under `umask 077`. The permission fix changed the broker fingerprint. Use the matching original installation for older bundles, or create a new bundle from compatible trusted local run state. Never edit recorded fingerprints.
 
 Limits are 4,096 artifacts, 64 MiB of source and inputs, a 2 MiB manifest, a 512 MiB image archive and 256 candidate calls per suite. Only regular files are supported. Allow additional disk space for Git reconstruction and unpacked Docker layers.

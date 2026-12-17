@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tarfile
 
 import pytest
@@ -218,3 +219,58 @@ command=["python","-c","import processor"]
     assert metrics["replay"]["matches"] == 1 and metrics["replay"]["unavailable"] == 1
     assert metrics["live"]["success_rate"] is None
     assert (tmp_path / "unavailable/processor.py").read_text() == "dirty"
+
+
+@pytest.mark.docker
+def test_replay_permissions(factory, repo, example, tmp_path):
+    (repo / "nested").mkdir()
+    (repo / "nested/input").write_text("ok")
+    git(repo, "add", "nested/input")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "nested input",
+    )
+    profile = tmp_path / "verification.toml"
+    profile.write_text("""image="python:3.12-slim"
+command=["python","processor.py"]
+tests="acceptance.py"
+[[checks]]
+name="nested"
+command=["cat","nested/input"]
+""")
+    suite = tmp_path / "acceptance.py"
+    suite.write_text("def test_case(execute): assert execute([None]) == []\n")
+    suite.chmod(0o600)
+    key = submit(factory, repo, example, "--verification", profile)
+    path = tmp_path / "portable.tar"
+    factory("bundle", "create", key, "--portable", "--output", path)
+    digest = bundle.sha(path)
+    for mask in (0o022, 0o077):
+        for args in ([key], ["--bundle", path]):
+            result = subprocess.run(
+                ["factory", "replay", *args],
+                umask=mask,
+                capture_output=True,
+                text=True,
+                timeout=90,
+            )
+            assert result.returncode == 0, (mask, args, result.stderr)
+            assert json.loads(result.stdout)["matches"]
+    assert bundle.sha(path) == digest
+    assert suite.stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "state" / key).stat().st_mode & 0o077 == 0
+
+
+def test_bundle_rejects_broker_drift(factory, archive, monkeypatch):
+    changed = {**bundle.controller(), "broker_sha256": "0" * 64}
+    monkeypatch.setattr(bundle, "controller", lambda: changed)
+    assert "matching verifier environment" in factory(
+        "bundle", "verify", archive, code=1
+    )
+    assert "Environment mismatch" in factory("replay", "--bundle", archive, code=2)

@@ -153,7 +153,7 @@ Only **passed** identifies a verified patch. A **failed** run may retain a parti
 
 ### Share a verified candidate
 
-For a legacy delivery run, create a [portable bundle](docs/architecture.md#execution-bundles) to replay without the original checkout or database. Bundle replay can fail under restrictive file permissions such as `umask 077`. Add `--include-image` for an offline receiver with matching factory and verifier versions. Send the printed SHA-256 through a trusted channel.
+For a legacy delivery run, create a [portable bundle](docs/architecture.md#execution-bundles) to replay without the original checkout or database. Keep the matching installation for bundles created before a verifier change. Add `--include-image` for an offline receiver with matching factory and verifier versions. Send the printed SHA-256 through a trusted channel.
 
 ```sh
 factory bundle create RUN_ID --portable --include-image --output run.tar

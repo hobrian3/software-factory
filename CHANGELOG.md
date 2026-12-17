@@ -14,7 +14,7 @@ Minor versions mark engineering capabilities. Patch versions cover compatible fi
 ### Changed
 
 - Resume interrupted verification from a saved patch. Reject duplicate browser test names and respect disabled screenshots.
-- Keep older installations for incompatible replays. Shared harness profiles do not support portable bundles.
+- Fix portable replay under `umask 077` without changing host permissions. Keep older installations for incompatible replays. Shared harness profiles do not support portable bundles.
 
 ## v0.4.0 — Independent Review and Failure Prevention
 

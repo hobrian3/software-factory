@@ -389,8 +389,8 @@ def reconstruct(m, folder, repo):
         safe_name(raw.decode())
         if not info.startswith((b"100644 ", b"100755 ")):
             raise ValueError("Unsupported Git entry")
-        path = workspace.safe_file(root, raw.decode())
-        path.chmod(m.file_mode | (0o111 if info.startswith(b"100755") else 0))
+        workspace.safe_file(root, raw.decode())
+    workspace.prepare_source(root, m.file_mode)
     if tree_hash(root) != m.candidate_sha256:
         raise ValueError("Reconstructed candidate tree mismatch")
     return root
