@@ -5,10 +5,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from software_factory import runner, workspace
-from software_factory.agents import Codex, Mock
+from software_factory import workspace
+from software_factory.agents import Codex, ScriptedAgent
 from software_factory.artifacts import Run
 from software_factory.cli import app
+from software_factory.execution import runner
 from software_factory.models import Edit, Proposal, Request, Task, Verification
 
 
@@ -108,7 +109,7 @@ def test_repair_context_and_repeat_stop(repo, example, tmp_path, monkeypatch):
     )
     requests = []
 
-    class Repeat(Mock):
+    class Repeat(ScriptedAgent):
         def propose(self, request, timeout):
             requests.append(request)
             return Proposal.model_validate_json((self.fixtures / "1.json").read_bytes())
@@ -135,6 +136,7 @@ def test_fail_closed(repo, example, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "image_id", missing)
     args = [
         "run",
+        "--demo",
         "--repo",
         str(repo),
         "--task",

@@ -28,7 +28,7 @@ class Run:
     def __init__(self, out: Path, db=None, report=None):
         self.db = db
         self.report = report or {
-            "schema_version": 2,
+            "schema_version": 3,
             "run_id": uuid4().hex,
             "submitted": now(),
             "attempts": [],
@@ -70,3 +70,15 @@ class Run:
                 self.report.get("block_count", self.report.get("resumes", 0)) + 1
             )
         self.transition(status, finished=now(), **details)
+
+
+def outcome_fields(result):
+    """Compare verifier decisions independently of timing and diagnostic text."""
+    fields = {
+        k: result[k] for k in ("status", "exit_code", "checks", "name") if k in result
+    }
+    if "acceptance" in result:
+        fields["acceptance"] = outcome_fields(result["acceptance"])
+    if "project_checks" in result:
+        fields["project_checks"] = [outcome_fields(c) for c in result["project_checks"]]
+    return fields

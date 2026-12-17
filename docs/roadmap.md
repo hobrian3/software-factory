@@ -1,10 +1,12 @@
 # Roadmap
 
-Keep the [local delivery contract](architecture.md) stable. Expand it only when a concrete workload requires a change.
+Each minor version delivers one capability developers can exercise independently. See the [changelog](../CHANGELOG.md) for implementation history and the [architecture](architecture.md) for current constraints.
 
-| Need | Decision to revisit |
-| --- | --- |
-| A service cannot use the JSON command interface | Add a verification protocol with equivalent isolation. |
-| A second coding agent is needed | Compare adapters on the same independent acceptance suite. |
-| A change spans repositories | Define review boundaries and compatibility checks before coordinating tasks. |
-| Queue delays justify shared workers | Establish stronger isolation, retention and cost controls before sharing execution. |
+| Milestone | Status | Capability |
+| --- | --- | --- |
+| v0.1.0 — Core Delivery Harness | Completed | Turn one task into a verified patch and recover blocked work. |
+| v0.2.0 — Cross-Repository Developer Experience | Completed | Use one installation and shared skills across Python repositories. |
+| v0.3.0 — Portable Execution and Reproducible Verification | Current, scope frozen | Reconstruct and independently verify a saved candidate, including from an offline bundle. |
+| v0.4.0 — Failure Analysis and Prevention | Planned | Identify recurring failures from execution evidence and prevent regressions with targeted checks. |
+
+Completion here refers to engineering scope. Publication is tracked in [GitHub Releases](https://github.com/layer6ai-labs/software-factory/releases).

@@ -1,24 +1,24 @@
 # Event processor examples
 
-Run the [one-time setup](../../README.md#quickstart) from the factory root. The target is a committed copy of `repo/`. The acceptance files and mock proposals stay outside it.
+Run the [one-time setup](../../README.md#quickstart) from the factory root. The target is a committed copy of `repo/`. The acceptance files and scripted proposals stay outside it.
 
 ## Deduplication and recovery
 
 ```sh
-uv run --offline factory run --repo examples/events/.demo \
+uv run --offline factory run --demo --repo examples/events/.demo \
   --task examples/events/task.toml --verification examples/events/verification.toml
 ```
 
-The first fixture accepts blank IDs and invalid payloads. The second validates events before deduplication. The mock selects proposals by attempt number and ignores diagnostics.
+The first fixture accepts blank IDs and invalid payloads. The second validates events before deduplication. The scripted agent selects proposals by attempt number and ignores diagnostics.
 
 - With default retries, inspect the failed attempt and successful repair using `factory inspect RUN_ID`.
 - Append `--max-retries 0` to stop after the first failure and exit 1.
-- Append `--agent codex` for a live run after authentication. Generation may vary.
+- Replace `--demo` with `--agent codex` for a live run after authentication. Generation may vary.
 
 ## Adding a file
 
 ```sh
-uv run --offline factory run --repo examples/events/.demo \
+uv run --offline factory run --demo --repo examples/events/.demo \
   --task examples/events/count/task.toml --verification examples/events/count/verification.toml
 ```
 
@@ -26,14 +26,14 @@ This task adds a command that counts events by type. The original processor is r
 
 ## Blocked task walkthrough
 
-Run from the project root in a fresh shell after setup. Supplying only the first mock fixture causes a block at the second proposal. The worker continues to the counting task. The original repository and acceptance suite remain untouched.
+Run from the project root in a fresh shell after setup. Supplying only the first scripted fixture causes a block at the second proposal. The worker continues to the counting task. The original repository and acceptance suite remain untouched.
 
 ```sh
 export FACTORY_HOME="$(mktemp -d)"
 mkdir "$FACTORY_HOME/partial"
 cp examples/events/fixtures/1.json "$FACTORY_HOME/partial/"
-uv run --offline factory run --repo examples/events/.demo --task examples/events/task.toml --fixtures "$FACTORY_HOME/partial" --queue-only
-uv run --offline factory run --repo examples/events/.demo --task examples/events/count/task.toml --queue-only
+uv run --offline factory run --demo --repo examples/events/.demo --task examples/events/task.toml --fixtures "$FACTORY_HOME/partial" --queue-only
+uv run --offline factory run --demo --repo examples/events/.demo --task examples/events/count/task.toml --queue-only
 uv run --offline factory worker
 uv run --offline factory status
 id=$(uv run --offline factory status | awk '$2=="blocked" {print $1}')

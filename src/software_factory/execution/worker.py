@@ -5,9 +5,9 @@ import subprocess
 import time
 from pathlib import Path
 
-from .agents import Codex, Mock
-from .artifacts import Run, now
-from .models import Task, Verification
+from ..agents import LIVE_AGENTS, ScriptedAgent
+from ..artifacts import Run, now
+from ..models import Task, Verification
 from .runner import checked, deliver
 
 
@@ -27,7 +27,12 @@ def execute(run: Run):
             checked(run.path / "verification.toml", r["verification_sha256"])
         )
         tests = checked(run.path / "acceptance.py", r["tests_sha256"])
-        agent = Codex() if r["agent"] == "codex" else Mock(Path(r["fixtures"]))
+        if r["agent"] in LIVE_AGENTS:
+            agent = LIVE_AGENTS[r["agent"]]()
+        elif r["agent"] in ("mock", "scripted"):
+            agent = ScriptedAgent(Path(r["fixtures"]))
+        else:
+            raise ValueError("Unknown coding agent")
         deliver(run, Path(r["repo"]), task, spec, tests, agent, r["max_retries"])
     except Exception as exc:
         if isinstance(exc, subprocess.SubprocessError):

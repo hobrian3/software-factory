@@ -1,5 +1,6 @@
 name: Factory CI
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
@@ -44,7 +45,7 @@ jobs:
           uv run --offline ruff format --check .
       - name: Unit tests
         run: uv run --offline pytest -m 'not docker'
-      - name: Docker integration, repair, blocked recovery and isolation
+      - name: Docker integration, replay, repair, blocked recovery and isolation
         run: uv run --offline pytest -m docker
       - name: Install package and run offline from outside the checkout
         run: |
@@ -65,6 +66,11 @@ jobs:
           factory skills list
           factory skills uninstall
           factory onboard --repo "$GITHUB_WORKSPACE/examples/events/.demo"
-          factory run --repo "$GITHUB_WORKSPACE/examples/events/.demo" --task "$GITHUB_WORKSPACE/examples/events/task.toml" --agent mock
+          factory run --repo "$GITHUB_WORKSPACE/examples/events/.demo" --task "$GITHUB_WORKSPACE/examples/events/task.toml" --demo
           factory status --json | python3 -c 'import json,sys; run, = json.load(sys.stdin); assert run["status"] == "passed" and run["attempt_count"] == 2'
-          factory metrics | python3 -c 'import json,sys; stats = json.load(sys.stdin); assert stats["repair_attempts"] == 1 and stats["success_rate"] == 1'
+          run_id=$(factory status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["run_id"])')
+          factory replay "$run_id"
+          factory bundle create "$run_id" --portable --output demo.tar
+          factory bundle verify demo.tar
+          FACTORY_HOME=$(mktemp -d) factory replay --bundle demo.tar
+          factory metrics | python3 -c 'import json,sys; stats = json.load(sys.stdin)["scripted"]; assert stats["repair_attempts"] == 1 and stats["success_rate"] == 1'

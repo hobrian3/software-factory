@@ -1,8 +1,9 @@
 [project]
 name = "software-factory"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.12"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = ["pydantic>=2.10", "typer>=0.16", "pytest>=8"]
 
 [project.scripts]

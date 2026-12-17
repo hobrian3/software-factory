@@ -4,11 +4,11 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import verification, workspace
-from .agents import Agent
-from .artifacts import Run, write
-from .models import Request, Task, Verification
-from .verification import image_id
+from .. import replay, verification, workspace
+from ..agents import Agent
+from ..artifacts import Run, write
+from ..models import Request, Task, Verification
+from ..verification import image_id
 
 
 def checked(path: Path, digest: str):
@@ -166,6 +166,9 @@ def deliver(
                     if result["status"] == "failed":
                         failed.add(digest)
                 result["patch_sha256"] = digest
+                if digest != report.get("patch_sha256") and "exit_code" not in result:
+                    report.pop("manifest_sha256", None)
+                    (run.path / "manifest.json").unlink(missing_ok=True)
                 report.update(
                     patch="change.patch",
                     patch_sha256=digest,
@@ -185,6 +188,8 @@ def deliver(
                     feedback=feedback,
                 )
             write(folder / "verification.json", {**result, "output": feedback})
+            if "patch_sha256" in result and "exit_code" in result:
+                replay.record(run, root, result)
             attempts.append(result)
             run.event("attempt_finished", attempt=number, result=result["status"])
             run.save()

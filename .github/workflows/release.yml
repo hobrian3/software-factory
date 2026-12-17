@@ -1,0 +1,56 @@
+name: Prepare release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+  package:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Detect Git object format for checkout
+        id: objects
+        run: |
+          case "${#GITHUB_SHA}" in
+            40) echo "format=sha1" >> "$GITHUB_OUTPUT" ;;
+            64) echo "format=sha256" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        env:
+          GIT_DEFAULT_HASH: ${{ steps.objects.outputs.format }}
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.13.3"
+          python-version: "3.12"
+      - name: Validate tag and build distributions
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          uv sync --locked --no-dev
+          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME"
+          uv build
+          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME" dist
+      - name: Smoke test the wheel outside the repository
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/constraints.txt"
+          uv tool install --constraint "$RUNNER_TEMP/constraints.txt" dist/*.whl
+          export PATH="$(uv tool dir --bin):$PATH"
+          cd "$RUNNER_TEMP"
+          factory --help
+          factory skills list
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: software-factory-${{ github.ref_name }}
+          if-no-files-found: error
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS

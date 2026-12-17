@@ -5,27 +5,8 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
-from typing import Protocol
 
-from .models import Proposal, Request
-
-
-class Agent(Protocol):
-    version: str
-
-    def propose(self, request: Request, timeout: int) -> Proposal: ...
-
-
-class Mock:
-    version = "fixture-v1"
-
-    def __init__(self, fixtures: Path):
-        self.fixtures = fixtures
-
-    def propose(self, request: Request, timeout: int) -> Proposal:
-        return Proposal.model_validate_json(
-            (self.fixtures / f"{request.attempt}.json").read_bytes()
-        )
+from ..models import Proposal, Request
 
 
 def codex_usage(events):

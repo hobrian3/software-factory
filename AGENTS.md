@@ -1,7 +1,7 @@
 # Working on Software Factory
 
 - [Quickstart and CLI](README.md#quickstart) · [Task contract](docs/architecture.md#task-contract)
-- [Isolation, verification and recovery](docs/architecture.md) · [Offline examples](examples/events/README.md)
+- [Isolation, verification and recovery](docs/architecture.md) · [Offline examples](examples/events/README.md) · [Release procedure](.github/releases/README.md)
 
 Preserve the target and trusted checks. Never execute candidate code on the host, expose credentials, push, merge or deploy. Live model calls require explicit operator choice.
 
@@ -11,7 +11,7 @@ Verify functional changes independently. Add a regression check for recurring mi
 
 After [setup](README.md#quickstart), run `sh examples/python/build-image.sh`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. Without Docker, run `uv run pytest -m 'not docker'` and report missing coverage. No model login is required.
 
-For self-development, use a stable installation and a separate committed snapshot. Run the [self-task](examples/self/task.toml) offline with `uv run --offline pytest -q tests/test_queue.py::test_self_delivery`.
+For self-development, use a stable installation and a separate committed snapshot. For a harness regression, run `uv run --offline pytest -q tests/test_queue.py::test_scripted_delivery`. Scripted demonstrations never count as autonomous self-development.
 
 ## Factory skills
 
