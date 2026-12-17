@@ -402,10 +402,15 @@ def test_rejected_profile_is_private(factory, repo, example, tmp_path):
     with pytest.raises(ValueError) as error:
         parse(profile.read_bytes())
     outputs.append(str(error.value))
+    if hasattr(error.value, "json"):
+        outputs.append(error.value.json())
     profile.write_text(
         (example / "verification.toml").read_text() + f'\npassword="{secret}"\n'
     )
     outputs.append(factory("verify", *args, "--json", code=2))
+    with pytest.raises(ValueError) as legacy:
+        parse(profile.read_bytes())
+    outputs.append(str(legacy.value))
     assert "non-sensitive" in json.loads(outputs[1])["error"]
     assert all(secret not in output for output in outputs)
     state = tmp_path / "state"

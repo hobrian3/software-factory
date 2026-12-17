@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 
+from ..artifacts import error_message
 from ..models import Command, Model, Text, Verification
 from ..verification import image_id
 from ..workspace import safe_file
@@ -207,11 +208,13 @@ class Profile(Model, hide_input_in_errors=True):
 
 def parse(raw: bytes):
     data = tomllib.loads(raw.decode())
-    return (
-        Profile.model_validate(data).harness
-        if "harness" in data or "version" in data
-        else Verification.model_validate(data)
-    )
+    try:
+        if "harness" in data or "version" in data:
+            return Profile.model_validate(data).harness
+        return Verification.model_validate(data)
+    except ValidationError as exc:
+        # Pydantic's structured errors retain raw inputs even with hidden text.
+        raise ValueError(error_message(exc)) from None
 
 
 def scenario_tests(source):
