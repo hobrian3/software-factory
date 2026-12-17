@@ -1,6 +1,6 @@
 # Event processor examples
 
-Run the [one-time setup](../../README.md#run-the-example) from the factory root. The target is a committed copy of `repo/`. The acceptance files and mock proposals stay outside it.
+Run the [one-time setup](../../README.md#quickstart) from the factory root. The target is a committed copy of `repo/`. The acceptance files and mock proposals stay outside it.
 
 ## Deduplication and recovery
 
