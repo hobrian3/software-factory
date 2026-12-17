@@ -441,3 +441,22 @@ def test_advisory_integrity_failure_still_blocks(factory, fast, monkeypatch):
     )
     result = submit(factory, fast, mode="advisory", code=3)
     assert "tree mismatch" in result["error"]
+
+
+def test_advisory_unreadable_guidance(factory, fast, repo):
+    (repo / "docs").mkdir()
+    (repo / "docs/architecture.md").write_bytes(b"\xff")
+    git(repo, "add", "docs")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "guidance",
+    )
+    result = submit(factory, fast, mode="advisory")
+    assert result["status"] == "passed"
+    assert result["reviews"][0]["error"] == "context_unavailable"

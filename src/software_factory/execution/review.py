@@ -39,10 +39,16 @@ def prepare(run: Run, *, standalone: bool):
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "source"
         workspace.snapshot(Path(m["repo"]), root, m["base_commit"])
-        original = workspace.context(root, task)
-        architecture = workspace.safe_file(root, "docs/architecture.md")
-        if architecture.is_file() and architecture.stat().st_size <= 64000:
-            original["docs/architecture.md"] = architecture.read_text()
+        # Finish verifying the reconstructed tree even if guidance cannot be read.
+        try:
+            original = workspace.context(root, task)
+            architecture = workspace.safe_file(root, "docs/architecture.md")
+            if architecture.is_file() and architecture.stat().st_size <= 64000:
+                original["docs/architecture.md"] = architecture.read_text()
+        except TimeoutError:
+            raise
+        except (ValueError, OSError):
+            original = None
         saved = Path(tmp) / "change.patch"
         saved.write_bytes(patch)
         workspace.git(root, "apply", "--index", str(saved))
@@ -50,7 +56,14 @@ def prepare(run: Run, *, standalone: bool):
             workspace.prepare_source(root, m["file_mode"])
         if replay.tree_hash(root) != m["candidate_sha256"]:
             raise ValueError("Review candidate tree mismatch")
-        candidate = workspace.context(root, task)
+        if original is None:
+            return None
+        try:
+            candidate = workspace.context(root, task)
+        except (TimeoutError, workspace.ContextTooLarge):
+            raise
+        except (ValueError, OSError):
+            return None
     return ReviewInput(
         task=task,
         base_commit=m["base_commit"],
@@ -79,6 +92,9 @@ def evaluate(
         request = prepare(run, standalone=standalone)
     except workspace.ContextTooLarge:
         request = None
+        context_error = "context_too_large"
+    else:
+        context_error = "context_unavailable"
     history = r.setdefault("reviews", [])
     iteration = len(history) + 1
     reviewer: Reviewer
@@ -107,7 +123,7 @@ def evaluate(
     start = time.monotonic()
     deadline = False
     if request is None:
-        record.update(status="failed", error="context_too_large")
+        record.update(status="failed", error=context_error)
     else:
         try:
             raw = reviewer.review(request, r.get("agent_timeout_seconds", 300))
