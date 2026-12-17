@@ -74,7 +74,11 @@ def evaluate(
     standalone=False,
 ):
     r = run.report
-    request = prepare(run, standalone=standalone)
+    # Context failures are review outcomes. Evidence failures must still escape.
+    try:
+        request = prepare(run, standalone=standalone)
+    except workspace.ContextTooLarge:
+        request = None
     history = r.setdefault("reviews", [])
     iteration = len(history) + 1
     reviewer: Reviewer
@@ -90,8 +94,8 @@ def evaluate(
         standalone=standalone,
         iteration=iteration,
         attempt=len(r["attempts"]),
-        patch_sha256=request.patch_sha256,
-        base_commit=request.base_commit,
+        patch_sha256=r["patch_sha256"],
+        base_commit=r["base_commit"],
         execution_type="scripted" if fixtures else "live",
         provider="scripted" if fixtures else provider,
         model="fixture-v1" if fixtures else model,
@@ -102,27 +106,30 @@ def evaluate(
     run.event("reviewing", review_id=record["review_id"], attempt=record["attempt"])
     start = time.monotonic()
     deadline = False
-    try:
-        raw = reviewer.review(request, r.get("agent_timeout_seconds", 300))
-        if len(raw) > 128000:
-            raise ValueError("Oversized review")
-        decision = ReviewResult.model_validate_json(raw)
-        for f in decision.findings:
-            source = request.candidate.get(f.file, request.original.get(f.file))
-            if source is None or f.line > max(1, len(source.splitlines())):
-                raise ValueError("Unknown finding location")
-        record.update(decision.model_dump(), status="completed")
-    except subprocess.TimeoutExpired:
-        record.update(status="failed", error="timeout")
-    except TimeoutError:
-        record.update(status="failed", error="deadline")
-        deadline = True
-    except (ValueError, TypeError):
-        record.update(status="failed", error="malformed_response")
-    except FileNotFoundError:
-        record.update(status="failed", error="unavailable")
-    except (OSError, subprocess.SubprocessError, RuntimeError):
-        record.update(status="failed", error="provider_failure")
+    if request is None:
+        record.update(status="failed", error="context_too_large")
+    else:
+        try:
+            raw = reviewer.review(request, r.get("agent_timeout_seconds", 300))
+            if len(raw) > 128000:
+                raise ValueError("Oversized review")
+            decision = ReviewResult.model_validate_json(raw)
+            for f in decision.findings:
+                source = request.candidate.get(f.file, request.original.get(f.file))
+                if source is None or f.line > max(1, len(source.splitlines())):
+                    raise ValueError("Unknown finding location")
+            record.update(decision.model_dump(), status="completed")
+        except subprocess.TimeoutExpired:
+            record.update(status="failed", error="timeout")
+        except TimeoutError:
+            record.update(status="failed", error="deadline")
+            deadline = True
+        except (ValueError, TypeError):
+            record.update(status="failed", error="malformed_response")
+        except FileNotFoundError:
+            record.update(status="failed", error="unavailable")
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            record.update(status="failed", error="provider_failure")
     record.update(
         duration_seconds=round(time.monotonic() - start, 3), usage=reviewer.usage
     )

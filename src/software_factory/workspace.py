@@ -59,6 +59,10 @@ def safe_file(root: Path, name: str) -> Path:
     return file
 
 
+class ContextTooLarge(ValueError):
+    """The selected source exceeds the provider context budget."""
+
+
 def context(root: Path, task: Task) -> dict[str, str]:
     names = dict.fromkeys(
         ["README.md", "pyproject.toml", *task.context, *task.allowed_paths]
@@ -74,7 +78,7 @@ def context(root: Path, task: Task) -> dict[str, str]:
             continue
         remaining -= file.stat().st_size
         if remaining < 0:
-            raise ValueError("Context exceeds 256 KB")
+            raise ContextTooLarge("Context exceeds 256 KB")
         sources[name] = file.read_text()
     return sources
 

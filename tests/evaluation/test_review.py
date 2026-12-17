@@ -407,3 +407,37 @@ def test_failed_repair_cannot_be_approved(factory, fast, monkeypatch):
     r = submit(factory, fast, "--max-retries", 1, code=1)
     assert r["status"] == "failed" and len(r["reviews"]) == 1
     assert r["review_repairs"][0]["outcome"] == "failed"
+
+
+@pytest.mark.parametrize("mode,code", [("advisory", 0), ("enforced", 3)])
+def test_review_context_overflow(factory, fast, repo, mode, code):
+    (repo / "README.md").write_text("a" * 255500)
+    git(repo, "add", "README.md")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "context",
+    )
+    result = submit(factory, fast, mode=mode, code=code)
+    assert result["attempts"][0]["status"] == "passed"
+    assert result["status"] == ("passed" if mode == "advisory" else "blocked")
+    (review,) = result["reviews"]
+    assert review["status"] == "failed" and review["error"] == "context_too_large"
+    assert review["patch_sha256"] == result["patch_sha256"]
+
+
+def test_advisory_integrity_failure_still_blocks(factory, fast, monkeypatch):
+    from software_factory import replay
+
+    original = replay.tree_hash
+    values = iter([False, True])
+    monkeypatch.setattr(
+        replay, "tree_hash", lambda root: "changed" if next(values) else original(root)
+    )
+    result = submit(factory, fast, mode="advisory", code=3)
+    assert "tree mismatch" in result["error"]
