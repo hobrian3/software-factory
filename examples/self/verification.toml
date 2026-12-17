@@ -1,0 +1,11 @@
+image = "python:3.12-slim"
+tests = "test_events.py"
+command = ["python", "-B", "-c", '''
+import sys
+from pathlib import Path
+sys.path.insert(0, "/app/src")
+from software_factory.artifacts import Run
+run = Run(Path("/tmp"))
+run.event("checking", attempt=3)
+print((run.path / "events.jsonl").read_text())
+''']

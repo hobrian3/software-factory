@@ -1,0 +1,89 @@
+import os
+import subprocess
+from pathlib import Path
+
+from .models import Proposal, Task
+
+
+def git(root: Path, *args: str) -> bytes:
+    return subprocess.run(
+        ["git", "--literal-pathspecs", *args],
+        cwd=root,
+        env={
+            "PATH": os.environ["PATH"],
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_OPTIONAL_LOCKS": "0",
+        },
+        stdin=subprocess.DEVNULL,
+        check=True,
+        capture_output=True,
+        timeout=60,
+    ).stdout
+
+
+def snapshot(repo: Path, root: Path, base: str | None = None) -> str:
+    base = base or git(repo, "rev-parse", "HEAD").decode().strip()
+    git(root.parent, "clone", "--no-local", "--no-checkout", "--", str(repo), root.name)
+    git(root, "checkout", "--detach", base)
+    return base
+
+
+def safe_file(root: Path, name: str) -> Path:
+    file = root / name
+    if (
+        file.resolve() != file
+        or file.is_symlink()
+        or (file.exists() and not file.is_file())
+    ):
+        raise ValueError(f"Expected a regular file without symlinks: {name}")
+    return file
+
+
+def context(root: Path, task: Task) -> dict[str, str]:
+    names = dict.fromkeys(
+        ["README.md", "pyproject.toml", *task.context, *task.allowed_paths]
+    )
+    for name in task.allowed_paths:
+        for parent in reversed(Path(name).parents):
+            names[str(parent / "AGENTS.md")] = None
+    sources = {}
+    remaining = 256_000
+    for name in names:
+        file = safe_file(root, name)
+        if not file.exists() and name not in task.context:
+            continue
+        remaining -= file.stat().st_size
+        if remaining < 0:
+            raise ValueError("Context exceeds 256 KB")
+        sources[name] = file.read_text()
+    return sources
+
+
+def apply(root: Path, task: Task, proposal: Proposal) -> bytes:
+    edits = {e.path: e.content for e in proposal.files}
+    if (
+        not edits
+        or len(edits) != len(proposal.files)
+        or not edits.keys() <= set(task.allowed_paths)
+    ):
+        raise ValueError("Expected unique edits to permitted files only")
+    if sum(len(s.encode()) for s in edits.values()) > 128_000 or any(
+        "\0" in s for s in edits.values()
+    ):
+        raise ValueError("Expected at most 128 KB of text")
+    for name in edits:
+        safe_file(root, name)
+    for name, content in edits.items():
+        file = root / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(content)
+        oid = (
+            git(root, "hash-object", "-w", "--no-filters", "--", name).decode().strip()
+        )
+        mode = "100755" if file.stat().st_mode & 0o100 else "100644"
+        git(root, "update-index", "--add", "--cacheinfo", mode, oid, name)
+    return git(
+        root, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "HEAD"
+    )

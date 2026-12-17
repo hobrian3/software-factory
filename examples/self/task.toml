@@ -1,0 +1,5 @@
+id = "event-run-id"
+title = "Identify the originating run in each event"
+description = "Extend Run.event to include run_id in every JSONL record, using the artifact directory name."
+allowed_paths = ["src/software_factory/artifacts.py"]
+acceptance_criteria = ["The record contains the run ID", "Preserve status, timestamp and supplied details"]

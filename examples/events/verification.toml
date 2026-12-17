@@ -1,0 +1,4 @@
+image = "python:3.12-slim"
+command = ["python", "-B", "processor.py"]
+tests = "acceptance/test_events.py"
+timeout_seconds = 60

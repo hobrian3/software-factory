@@ -1,0 +1,84 @@
+import fcntl
+import signal
+import sqlite3
+import subprocess
+import time
+from pathlib import Path
+
+from .agents import Codex, Mock
+from .artifacts import Run, now
+from .models import Task, Verification
+from .runner import checked, deliver
+
+
+def expired(*_):
+    raise TimeoutError("Run deadline exceeded")
+
+
+def execute(run: Run):
+    r = run.report
+    started = time.monotonic()
+    run.transition("running", started=now())
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(r["run_timeout_seconds"])
+    try:
+        task = Task.load(checked(run.path / "task.toml", r["task_sha256"]))
+        spec = Verification.load(
+            checked(run.path / "verification.toml", r["verification_sha256"])
+        )
+        tests = checked(run.path / "acceptance.py", r["tests_sha256"])
+        agent = Codex() if r["agent"] == "codex" else Mock(Path(r["fixtures"]))
+        deliver(run, Path(r["repo"]), task, spec, tests, agent, r["max_retries"])
+    except Exception as exc:
+        if isinstance(exc, subprocess.SubprocessError):
+            reason = f"{exc.cmd[0]} failed ({type(exc).__name__})"
+        elif isinstance(exc, FileNotFoundError):
+            reason = f"Missing executable or input file: {exc.filename}"
+        elif isinstance(exc, (RuntimeError, TimeoutError, ValueError)):
+            reason = str(exc)[:1000]
+        else:
+            reason = type(exc).__name__
+        run.finish("blocked", failure_class="operator_required", error=reason)
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+        r["execution_seconds"] = round(
+            r.get("execution_seconds", 0) + time.monotonic() - started, 3
+        )
+        run.save()
+
+
+def drain(
+    out: Path,
+    db: sqlite3.Connection,
+    resume_id: str | None = None,
+    timeout: int | None = None,
+):
+    with (out / "worker.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if resume_id:
+                raise ValueError("Worker busy, retry resume after it exits") from None
+            return
+        for (key,) in db.execute(
+            "SELECT id FROM tasks WHERE status='running'"
+        ).fetchall():
+            Run.load(out, db, key).finish(
+                "blocked", failure_class="operator_required", error="Worker interrupted"
+            )
+        if resume_id:
+            run = Run.load(out, db, resume_id)
+            if run.report["status"] != "blocked":
+                raise ValueError("Only blocked runs can resume")
+            for field in ("error", "failure_class", "finished"):
+                run.report.pop(field, None)
+            if timeout is not None:
+                run.report["run_timeout_seconds"] = timeout
+            run.transition("queued", resumes=run.report.get("resumes", 0) + 1)
+        while row := db.execute(
+            "SELECT id FROM tasks WHERE status='queued' ORDER BY rowid LIMIT 1"
+        ).fetchone():
+            run = Run.load(out, db, row[0])
+            execute(run)
+            print(run.path.name, run.report["status"], flush=True)

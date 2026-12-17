@@ -1,0 +1,10 @@
+id = "count-events"
+title = "Count events by type"
+description = """
+Add count_events.py as a separate command. Read a JSON array of
+objects from stdin and print a JSON object mapping each nonblank
+string type to its count. Ignore missing or invalid types.
+"""
+context = ["processor.py"]
+allowed_paths = ["count_events.py"]
+acceptance_criteria = ["Count repeated types", "Ignore invalid types", "Return {} on empty input"]

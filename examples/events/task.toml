@@ -1,0 +1,13 @@
+id = "event-deduplication"
+title = "Validate and deduplicate incoming events"
+description = """
+Discard non-object events and events without a nonblank string id,
+nonblank string type or object payload. Preserve the first valid
+event for each exact id in input order. Do not modify the events.
+"""
+allowed_paths = ["processor.py"]
+acceptance_criteria = [
+  "Keep the first valid occurrence of each ID",
+  "Preserve order and all fields",
+  "Ignore malformed events and handle empty input",
+]

@@ -1,0 +1,182 @@
+"""Trusted pytest controller. Only the candidate command executes inside Docker."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from .models import Verification
+
+
+def image_id(image: str) -> str:
+    return subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", image],
+        stdin=subprocess.DEVNULL,
+        text=True,
+        timeout=10,
+    ).strip()
+
+
+def pytest_runtest_logreport(report):
+    if report.when == "call" or report.outcome != "passed":
+        with open(json.loads(os.environ["FACTORY_CASE"])["results"], "a") as log:
+            print(report.outcome, file=log)
+
+
+@pytest.fixture
+def execute():
+    """Run one black-box case with bounded JSON input and output."""
+    config = json.loads(os.environ["FACTORY_CASE"])
+
+    def invoke(data):
+        with tempfile.TemporaryFile() as stdin:
+            stdin.write(json.dumps(data).encode())
+            stdin.seek(0)
+            with subprocess.Popen(
+                config["command"],
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            ) as proc:
+                output = proc.stdout.read(65537)
+                if len(output) > 65536:
+                    proc.kill()
+                    subprocess.run(
+                        ["docker", "rm", "-f", config["name"]],
+                        check=False,
+                        capture_output=True,
+                        timeout=10,
+                    )
+                    raise AssertionError("Candidate exceeded 64 KiB output limit")
+                code = proc.wait()
+        if (
+            code in (125, 126, 127)
+            or b"permission denied while trying to connect to the docker API" in output
+        ):
+            Path(config["error"]).write_text("Docker run failed")
+        Path(config["executed"]).touch()
+        assert code == 0, output[-2000:]
+        return json.loads(output)
+
+    return invoke
+
+
+def verify(
+    root: Path, spec: Verification, tests: Path, image: str, timeout: float
+) -> dict:
+    name = "factory-" + uuid4().hex
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--name",
+        name,
+        "--pull=never",
+        "--network=none",
+        "--read-only",
+        "--user=65534:65534",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--cpus=1",
+        "--memory=512m",
+        "--memory-swap=512m",
+        "--pids-limit=64",
+        "--log-driver=none",
+        "--tmpfs=/tmp:rw,noexec,nosuid,size=32m",
+        "--tmpfs=/app/.git:ro,size=1m",
+        "--mount",
+        f"type=bind,src={root},dst=/app,readonly",
+        "--workdir=/app",
+        "--entrypoint",
+        spec.command[0],
+        image,
+        *spec.command[1:],
+    ]
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
+        error = Path(tmp) / "error"
+        results = Path(tmp) / "results"
+        executed = Path(tmp) / "executed"
+        env = {
+            "PATH": os.environ["PATH"],
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+            "FACTORY_CASE": json.dumps(
+                {
+                    "command": command,
+                    "error": str(error),
+                    "name": name,
+                    "results": str(results),
+                    "executed": str(executed),
+                }
+            ),
+        }
+        args = [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "pytest",
+            "-p",
+            __name__,
+            "-p",
+            "no:cacheprovider",
+            "-c",
+            os.devnull,
+            "--noconftest",
+            "--tb=short",
+            "-q",
+            str(tests),
+        ]
+        with subprocess.Popen(
+            args,
+            cwd=tmp,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        ) as proc:
+            try:
+                code = proc.wait(timeout=timeout)
+            except BaseException as exc:
+                os.killpg(proc.pid, signal.SIGKILL)
+                subprocess.run(
+                    ["docker", "rm", "-f", name],
+                    check=False,
+                    capture_output=True,
+                    timeout=10,
+                )
+                if not isinstance(exc, subprocess.TimeoutExpired):
+                    raise
+                code = 124
+        log.seek(max(0, log.tell() - 4096))
+        output = (
+            log.read()
+            .decode(errors="replace")
+            .replace(str(tests), "test_acceptance.py")
+        )
+        counts = Counter(results.read_text().splitlines() if results.exists() else [])
+        if code == 0 and (
+            not executed.exists() or not counts["passed"] or counts["skipped"]
+        ):
+            raise RuntimeError(
+                "Acceptance suite must execute the candidate and pass without skips"
+            )
+        if error.exists() or code not in (0, 1, 124):
+            raise RuntimeError("Verification infrastructure failed: " + output[-1000:])
+        return {
+            "status": {0: "passed", 1: "failed", 124: "timeout"}[code],
+            "exit_code": code,
+            "checks": dict(counts),
+            "duration_seconds": round(time.monotonic() - start, 3),
+            "output": output if code != 124 else "Verification timed out",
+        }

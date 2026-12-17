@@ -1,0 +1,9 @@
+{
+  "summary": "Deduplicate",
+  "files": [
+    {
+      "path": "processor.py",
+      "content": "import json\nimport sys\n\n\ndef process(events):\n    seen = set()\n    result = []\n    for event in events:\n        if not isinstance(event, dict) or not isinstance(event.get(\"id\"), str):\n            continue\n        if event[\"id\"] not in seen:\n            seen.add(event[\"id\"])\n            result.append(event)\n    return result\n\n\nif __name__ == \"__main__\":\n    print(json.dumps(process(json.load(sys.stdin))))\n"
+    }
+  ]
+}

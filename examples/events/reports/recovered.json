@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "run_id": "8ceb4dcb40764c25be391096a1937f2e",
+  "submitted": "2026-12-17T04:14:49.762075+00:00",
+  "attempts": [
+    {
+      "status": "failed",
+      "exit_code": 1,
+      "checks": {
+        "passed": 4,
+        "failed": 2
+      },
+      "duration_seconds": 1.566,
+      "patch_sha256": "ad3e82264e2c924afa29d03cbee13b6503790ec39852903f61f88b5455b5bd99",
+      "number": 1,
+      "attempt_seconds": 1.572,
+      "failure_class": "recoverable",
+      "feedback": "....FF                                                                   [100%]\n=================================== FAILURES ===================================\n________________________ test_events[events4-expected4] ________________________\n../tmpmwc_2v34/test_acceptance.py:19: in test_events\n    assert execute(events) == expected\nE   AssertionError: assert [{'id': '', '..., 'extra': 1}] == []\nE     \nE     Left contains 2 more items, first extra item: {'id': '', 'type': 'created', 'payload': {}, 'extra': 1}\nE     Use -v to get more diff\n________________________ test_events[events5-expected5] ________________________\n../tmpmwc_2v34/test_acceptance.py:19: in test_events\n    assert execute(events) == expected\nE   AssertionError: assert [{'id': 'A', ...payload': []}] == [{'id': 'B', ..., 'extra': 1}]\nE     \nE     At index 0 diff: {'id': 'A', 'type': '', 'payload': {}, 'extra': 1} != {'id': 'B', 'type': 'updated', 'payload': {'count': 2}}\nE     Use -v to get more diff\n=========================== short test summary info ============================\nFAILED ../tmpmwc_2v34/test_acceptance.py::test_events[events4-expected4] - As...\nFAILED ../tmpmwc_2v34/test_acceptance.py::test_events[events5-expected5] - As...\n2 failed, 4 passed in 1.31s\n"
+    },
+    {
+      "status": "passed",
+      "exit_code": 0,
+      "checks": {
+        "passed": 6
+      },
+      "duration_seconds": 1.516,
+      "patch_sha256": "8a396ee8e71e468e4695550c92aef8c6404a9b4b430da92d3c946ed6942057ee",
+      "number": 2,
+      "attempt_seconds": 1.521
+    }
+  ],
+  "task_sha256": "75e915f3c3acd56b7bd947441ef7110b93dfda27d438f769c926d64ca68c7e36",
+  "verification_sha256": "d9ddf06606d7724b290c40dcb81d9a8f90c6a52136590ad3fb2420a352184ce1",
+  "tests_sha256": "2c227d7cc5a0197805567ce2547aa951978e4959620847cd9ec3b147ffcb18bf",
+  "status": "passed",
+  "repo": "examples/events/.demo",
+  "task_id": "event-deduplication",
+  "base_commit": "777b10610190a46f0f0acbdd3d6c202ff25bc5c5",
+  "agent": "mock",
+  "fixtures": "examples/events/fixtures",
+  "max_retries": 2,
+  "run_timeout_seconds": 900,
+  "agent_timeout_seconds": 300,
+  "started": "2026-12-17T04:14:49.774158+00:00",
+  "agent_version": "fixture-v1",
+  "image_id": "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+  "verification_timeout_seconds": 60,
+  "patch": "change.patch",
+  "patch_sha256": "8a396ee8e71e468e4695550c92aef8c6404a9b4b430da92d3c946ed6942057ee",
+  "patch_attempt": 2,
+  "changed_files": [
+    "processor.py"
+  ],
+  "finished": "2026-12-17T04:14:52.913965+00:00",
+  "execution_seconds": 3.143
+}

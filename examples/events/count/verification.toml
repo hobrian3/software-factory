@@ -1,0 +1,4 @@
+image = "python:3.12-slim"
+command = ["python", "-B", "count_events.py"]
+tests = "test_count.py"
+timeout_seconds = 60

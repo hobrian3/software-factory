@@ -1,0 +1,9 @@
+{
+  "summary": "Count types",
+  "files": [
+    {
+      "path": "count_events.py",
+      "content": "import json\nimport sys\nfrom collections import Counter\n\ntypes = (event.get(\"type\") for event in json.load(sys.stdin))\nprint(json.dumps(Counter(t for t in types if isinstance(t, str) and t.strip())))\n"
+    }
+  ]
+}

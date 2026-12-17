@@ -1,0 +1,42 @@
+{
+  "schema_version": 2,
+  "run_id": "278aab3ab4534de8902c02f93c6a679d",
+  "submitted": "2026-12-17T04:14:44.807544+00:00",
+  "attempts": [
+    {
+      "status": "passed",
+      "exit_code": 0,
+      "checks": {
+        "passed": 2
+      },
+      "duration_seconds": 0.665,
+      "patch_sha256": "bdd0d214d009d3cc4024fe5b61b82915e3e5e2efa70eb9f94ed467a6e4ada16b",
+      "number": 1,
+      "attempt_seconds": 0.67
+    }
+  ],
+  "task_sha256": "d19c749581e4e129865e62cf093fa4e63dfef8226de2298f2549f2f904cb69df",
+  "verification_sha256": "5c239ce8762be886f8c04e86aa39a3486b319bff4520ead2755533ae8cc3101a",
+  "tests_sha256": "065378512adc78e851c9fce675bd62d70c65105f87aca9e06f41d3bf70edbd69",
+  "status": "passed",
+  "repo": "examples/events/.demo",
+  "task_id": "count-events",
+  "base_commit": "777b10610190a46f0f0acbdd3d6c202ff25bc5c5",
+  "agent": "mock",
+  "fixtures": "examples/events/count/fixtures",
+  "max_retries": 2,
+  "run_timeout_seconds": 900,
+  "agent_timeout_seconds": 300,
+  "started": "2026-12-17T04:14:46.628797+00:00",
+  "agent_version": "fixture-v1",
+  "image_id": "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+  "verification_timeout_seconds": 60,
+  "patch": "change.patch",
+  "patch_sha256": "bdd0d214d009d3cc4024fe5b61b82915e3e5e2efa70eb9f94ed467a6e4ada16b",
+  "patch_attempt": 1,
+  "changed_files": [
+    "count_events.py"
+  ],
+  "finished": "2026-12-17T04:14:47.344795+00:00",
+  "execution_seconds": 0.719
+}

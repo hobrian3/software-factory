@@ -1,0 +1,26 @@
+[project]
+name = "software-factory"
+version = "0.1.0"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["pydantic>=2.10", "typer>=0.16", "pytest>=8"]
+
+[project.scripts]
+factory = "software_factory.cli:app"
+
+[dependency-groups]
+dev = ["ruff>=0.11"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["docker: requires the local verification image and Docker daemon"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option"]
