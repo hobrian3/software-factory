@@ -593,11 +593,21 @@ def verify(
     if out.resolve().is_relative_to(repo):
         raise typer.BadParameter("Keep state outside the repository")
     with operation("Verification", as_json=as_json), closing(connect(out)) as db:
+        base = revision(repo)
+        if any(
+            entry[:1].islower()
+            for entry in git(repo, "ls-files", "-v", "-z").split(b"\0")
+        ):
+            typer.echo(
+                "Warning: Git may hide local edits marked assume-unchanged. "
+                "Check lowercase entries in git ls-files -v before relying on this result.",
+                err=True,
+            )
         run = local(
             out,
             db,
             repo,
-            revision(repo),
+            base,
             task,
             verification or (task.parent / "verification.toml" if task else None),
             capability,

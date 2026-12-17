@@ -356,3 +356,29 @@ def test_candidate_startup_failure_consumes_attempt(tmp_path, factory):
     assert len(report["agent_calls"]) == len(report["attempts"]) == 1
     assert report["attempts"][0]["project_checks"][0]["name"] == "application"
     assert json.loads(factory("replay", key, code=1))["matches"]
+
+
+@pytest.mark.docker
+def test_verify_warns_about_assume_unchanged(repo, example, tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from software_factory.cli import app
+
+    monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "state"))
+    args = ["verify", "--repo", str(repo), "--verification", str(example / "data.toml")]
+    processor = repo / "processor.py"
+    git(repo, "update-index", "--assume-unchanged", "processor.py")
+    corrected = json.loads((example / "fixtures/2.json").read_text())["files"][0][
+        "content"
+    ]
+    processor.write_text(corrected)
+    index = git(repo, "ls-files", "-v", "-z")
+    result = CliRunner().invoke(app, [*args, "--json"])
+    assert result.exit_code == 1 and json.loads(result.stdout)["status"] == "failed"
+    assert "assume-unchanged" in result.stderr and "git ls-files -v" in result.stderr
+    assert git(repo, "ls-files", "-v", "-z") == index
+    assert processor.read_text() == corrected
+
+    git(repo, "update-index", "--no-assume-unchanged", "processor.py")
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0 and "assume-unchanged" not in result.stderr

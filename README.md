@@ -182,7 +182,7 @@ Run `factory skills install`, confirm with `factory skills list`, then open Code
 **Design constraints**
 
 - `factory run` pins the target’s committed Git HEAD at submission so generation, repair and replay share a reproducible baseline. Use `factory verify` to check uncommitted work without an agent.
-- `factory verify` copies Git-reported edits and deletions plus nonignored untracked files. It uses current file contents even when a different version is staged. Git can hide edits marked `assume-unchanged`. Review `factory diff RUN_ID` to confirm what was tested.
+- `factory verify` copies Git-reported edits and deletions plus nonignored untracked files. It uses current file contents even when a different version is staged. If Git marks files `assume-unchanged`, verification warns on stderr because edits may be missing. Check lowercase entries in `git ls-files -v`. Review `factory diff RUN_ID` to confirm what was tested.
 - One worker drains each state directory’s queue and exits when idle. There is no persistent worker.
 
 **Security boundaries**
