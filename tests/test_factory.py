@@ -73,6 +73,10 @@ def test_codex_contract(example, monkeypatch):
     monkeypatch.setenv("UNRELATED_TOKEN", "secret")
 
     def fake(args, **kwargs):
+        assert "--json" in args
+        kwargs["stdout"].write(
+            b'{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":3,"output_tokens":2,"cost_usd":0.01,"private":"secret"}}\n'
+        )
         assert kwargs["timeout"] == 17 and kwargs["check"]
         assert "UNRELATED_TOKEN" not in kwargs["env"]
         assert b"failed check" in kwargs["input"]
@@ -88,13 +92,19 @@ def test_codex_contract(example, monkeypatch):
         )
 
     monkeypatch.setattr(subprocess, "run", fake)
-    assert Codex().propose(request, 17).files[0].path == "processor.py"
+    adapter = Codex()
+    assert adapter.propose(request, 17).files[0].path == "processor.py"
+    assert adapter.usage == dict(
+        input_tokens=5, cached_input_tokens=3, output_tokens=2, cost_usd=0.01
+    )
 
 
 def test_repair_context_and_repeat_stop(repo, example, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "image_id", lambda image: "test")
     monkeypatch.setattr(
-        runner, "verify", lambda *args: {"status": "failed", "output": "diagnostic"}
+        runner.verification,
+        "verify",
+        lambda *args: {"status": "failed", "output": "diagnostic"},
     )
     requests = []
 
@@ -142,3 +152,36 @@ def test_fail_closed(repo, example, tmp_path, monkeypatch):
         json.loads(next(tmp_path.glob("out/*/report.json")).read_text())["status"]
         == "blocked"
     )
+
+
+@pytest.mark.parametrize("command", [[], ["-i"], [""], ["ls\0"]])
+def test_invalid_checks(command):
+    from software_factory.models import Check
+
+    with pytest.raises(ValueError):
+        Check(name="bad", command=command)
+
+
+def test_check_inputs_are_protected(repo, example):
+    task = Task.load(example / "task.toml")
+    with pytest.raises(ValueError):
+        Task.model_validate(
+            task.model_dump() | {"allowed_paths": [".factory/config.toml"]}
+        )
+    task.allowed_paths = ["pytest.ini", "test_api.py"]
+    (repo / "test_api.py").write_text("def test_api(): pass")
+    workspace.git(repo, "add", "test_api.py")
+    workspace.git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "test",
+    )
+    for name in task.allowed_paths:
+        proposal = Proposal(summary="", files=[Edit(path=name, content="")])
+        with pytest.raises(ValueError, match="Protected"):
+            workspace.apply(repo, task, proposal, protect_checks=True)

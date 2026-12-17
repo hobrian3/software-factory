@@ -4,24 +4,10 @@ import subprocess
 import time
 
 import pytest
-from typer.testing import CliRunner
 
 from software_factory import runner
 from software_factory.agents import Mock
-from software_factory.cli import app
 from software_factory.workspace import git
-
-
-@pytest.fixture
-def factory(tmp_path, monkeypatch):
-    monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "state"))
-
-    def invoke(*args, code=0):
-        result = CliRunner().invoke(app, list(map(str, args)))
-        assert result.exit_code == code, (result.output, result.exception)
-        return result.output
-
-    return invoke
 
 
 @pytest.mark.docker
@@ -81,7 +67,9 @@ def test_transient_timeout(factory, repo, example, monkeypatch):
     monkeypatch.setattr(runner, "image_id", lambda _: "local")
     outcomes = iter(["failed", "passed"])
     monkeypatch.setattr(
-        runner, "verify", lambda *args: {"status": next(outcomes), "output": "ok"}
+        runner.verification,
+        "verify",
+        lambda *args: {"status": next(outcomes), "output": "ok"},
     )
     original = Mock.propose
 

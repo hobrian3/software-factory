@@ -65,4 +65,8 @@ class Run:
         self.save()
 
     def finish(self, status, **details):
+        if status == "blocked":
+            self.report["block_count"] = (
+                self.report.get("block_count", self.report.get("resumes", 0)) + 1
+            )
         self.transition(status, finished=now(), **details)

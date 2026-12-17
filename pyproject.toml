@@ -1,6 +1,6 @@
 [project]
 name = "software-factory"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = ["pydantic>=2.10", "typer>=0.16", "pytest>=8"]
@@ -24,3 +24,6 @@ select = ["E4", "E7", "E9", "F", "I", "B"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["typer.Option"]
+
+[tool.uv.build-backend]
+data = { data = ".agents" }

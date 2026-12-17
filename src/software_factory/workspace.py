@@ -61,7 +61,22 @@ def context(root: Path, task: Task) -> dict[str, str]:
     return sources
 
 
-def apply(root: Path, task: Task, proposal: Proposal) -> bytes:
+CHECK_CONFIG = {
+    "pyproject.toml",
+    "setup.cfg",
+    "tox.ini",
+    "pytest.ini",
+    ".pytest.ini",
+    "ruff.toml",
+    ".ruff.toml",
+    "conftest.py",
+    "tests.py",
+}
+
+
+def apply(
+    root: Path, task: Task, proposal: Proposal, *, protect_checks: bool = False
+) -> bytes:
     edits = {e.path: e.content for e in proposal.files}
     if (
         not edits
@@ -74,7 +89,17 @@ def apply(root: Path, task: Task, proposal: Proposal) -> bytes:
     ):
         raise ValueError("Expected at most 128 KB of text")
     for name in edits:
-        safe_file(root, name)
+        file = safe_file(root, name)
+        if protect_checks:
+            test_file = (
+                "tests" in Path(name).parts
+                or file.match("test_*.py")
+                or file.match("*_test.py")
+            )
+            if file.name in CHECK_CONFIG or (
+                test_file and git(root, "ls-tree", "HEAD", "--", name)
+            ):
+                raise ValueError("Protected project check inputs")
     for name, content in edits.items():
         file = root / name
         file.parent.mkdir(parents=True, exist_ok=True)

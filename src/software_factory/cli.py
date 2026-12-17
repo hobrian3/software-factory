@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import tomllib
 from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Literal
@@ -10,11 +11,15 @@ from typing import Annotated, Literal
 import typer
 
 from .artifacts import Run, connect
+from .discovery import discover
+from .metrics import summarize
 from .models import Task, Verification
+from .skills import skills
 from .worker import drain
-from .workspace import git
+from .workspace import git, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
+app.add_typer(skills, name="skills")
 DEFAULT = (
     Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / "software-factory"
 )
@@ -47,6 +52,15 @@ def outcome(run: Run):
         raise typer.Exit(1)
 
 
+def revision(repo: Path) -> str:
+    if (
+        Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+        != repo
+    ):
+        raise ValueError("Expected Git repository root")
+    return git(repo, "rev-parse", "HEAD").decode().strip()
+
+
 @app.command()
 def run(
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
@@ -57,6 +71,11 @@ def run(
     max_retries: int = typer.Option(2, min=0, max=10),
     timeout: int = typer.Option(900, min=1, max=86400),
     agent_timeout: int = typer.Option(300, min=1, max=3600),
+    include_project_checks: bool = typer.Option(
+        False,
+        "--project-checks",
+        help="Append reviewed check presets from .factory/config.toml",
+    ),
     queue_only: bool = False,
     out: Output = DEFAULT,
 ):
@@ -64,7 +83,14 @@ def run(
     try:
         verification = verification or task.parent / "verification.toml"
         definition = Task.load(task)
-        spec = Verification.load(verification)
+        policy = verification.read_bytes()
+        if include_project_checks:
+            names = project_checks(repo)
+            if not names:
+                raise ValueError("No project checks configured")
+            for name in names:
+                policy += f'\n[[checks]]\nname = "{name}"\ncommand = {json.dumps(PRESETS[name])}\n'.encode()
+        spec = Verification.model_validate(tomllib.loads(policy.decode()))
         tests = (verification.parent / spec.tests).resolve(strict=True)
         if any(
             path.resolve().is_relative_to(repo) for path in (out, tests, verification)
@@ -74,12 +100,7 @@ def run(
             )
         if not tests.is_file() or tests.suffix != ".py":
             raise ValueError("Expected a trusted pytest file")
-        if (
-            Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
-            != repo
-        ):
-            raise ValueError("Expected Git repository root")
-        base = git(repo, "rev-parse", "HEAD").decode().strip()
+        base = revision(repo)
         with closing(connect(out)) as db:
             record = Run(out, db)
             for name, file, dest in [
@@ -87,7 +108,7 @@ def run(
                 ("verification", verification, "verification.toml"),
                 ("tests", tests, "acceptance.py"),
             ]:
-                data = file.read_bytes()
+                data = policy if name == "verification" else file.read_bytes()
                 (record.path / dest).write_bytes(data)
                 record.report[name + "_sha256"] = hashlib.sha256(data).hexdigest()
             record.transition(
@@ -132,6 +153,14 @@ def status(
 
 
 @app.command()
+def metrics(out: Output = DEFAULT):
+    """Aggregate observed runs in this queue as JSON."""
+    with closing(connect(out)) as db:
+        reports = (json.loads(row[0]) for row in db.execute("SELECT report FROM tasks"))
+        typer.echo(json.dumps(summarize(reports), indent=2))
+
+
+@app.command()
 def inspect(run_id: str, out: Output = DEFAULT):
     """Print a run report as JSON."""
     with closing(connect(out)) as db:
@@ -161,3 +190,52 @@ def worker(out: Output = DEFAULT):
     """Drain queued tasks in order and exit."""
     with closing(connect(out)) as db:
         drain(out, db)
+
+
+PRESETS = {
+    "unittest": ["python", "-m", "unittest"],
+    "pytest": ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"],
+    "ruff-check": ["ruff", "check", "."],
+    "ruff-format": ["ruff", "format", "--check", "."],
+}
+
+
+def project_checks(repo: Path) -> list[str]:
+    config = safe_file(repo, ".factory/config.toml")
+    if config.stat().st_size > 4096:
+        raise ValueError("Project configuration exceeds 4 KiB")
+    data = tomllib.loads(config.read_text())
+    checks = data.get("checks")
+    if (
+        set(data) != {"checks"}
+        or not isinstance(checks, list)
+        or any(not isinstance(name, str) or name not in PRESETS for name in checks)
+        or len(set(checks)) != len(checks)
+    ):
+        raise ValueError("Expected a unique list of built-in check names")
+    return checks
+
+
+@app.command()
+def onboard(
+    repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
+    write: bool = False,
+):
+    """Inspect local metadata. With --write create a reviewable project config."""
+    try:
+        head = revision(repo)
+        info = discover(repo)
+        config = safe_file(repo, ".factory/config.toml")
+        if write:
+            config.parent.mkdir(exist_ok=True)
+            with config.open("x") as f:
+                print("checks = " + json.dumps(info["suggested_checks"]), file=f)
+        checks = project_checks(repo) if config.exists() else info["suggested_checks"]
+        info.update(
+            head=head,
+            configured=config.exists(),
+            commands={name: PRESETS[name] for name in checks},
+        )
+        typer.echo(json.dumps(info, indent=2))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise typer.BadParameter(str(exc)) from exc

@@ -2,6 +2,7 @@
 
 import json
 import os
+import selectors
 import signal
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from uuid import uuid4
 
 import pytest
 
-from .models import Verification
+from .models import Check, Verification
 
 
 def image_id(image: str) -> str:
@@ -69,11 +70,8 @@ def execute():
     return invoke
 
 
-def verify(
-    root: Path, spec: Verification, tests: Path, image: str, timeout: float
-) -> dict:
-    name = "factory-" + uuid4().hex
-    command = [
+def container_command(root: Path, image: str, name: str, argv: list[str]):
+    return [
         "docker",
         "run",
         "--rm",
@@ -97,10 +95,83 @@ def verify(
         f"type=bind,src={root},dst=/app,readonly",
         "--workdir=/app",
         "--entrypoint",
-        spec.command[0],
+        argv[0],
         image,
-        *spec.command[1:],
+        *argv[1:],
     ]
+
+
+def project_check(root: Path, image: str, check: Check) -> dict:
+    name = "factory-" + uuid4().hex
+    start = time.monotonic()
+    deadline = start + check.timeout_seconds
+    output = bytearray()
+    args = container_command(root, image, name, check.command)
+    with subprocess.Popen(
+        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    ) as proc:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not selector.select(left):
+                        raise subprocess.TimeoutExpired(args, check.timeout_seconds)
+                    chunk = os.read(proc.stdout.fileno(), 8192)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                    del output[:-4096]
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+            if code == 125:
+                raise RuntimeError("Docker could not start project check " + check.name)
+            status = "passed" if code == 0 else "failed"
+        except BaseException as exc:
+            proc.kill()
+            subprocess.run(
+                ["docker", "rm", "-f", name],
+                check=False,
+                capture_output=True,
+                timeout=10,
+            )
+            if not isinstance(exc, subprocess.TimeoutExpired):
+                raise
+            status, code = "timeout", 124
+    return dict(
+        name=check.name,
+        status=status,
+        exit_code=code,
+        duration_seconds=round(time.monotonic() - start, 3),
+        output=output.decode(errors="replace"),
+    )
+
+
+def verify_candidate(root: Path, spec: Verification, tests: Path, image: str) -> dict:
+    result = verify(root, spec, tests, image, spec.timeout_seconds)
+    if result["status"] != "passed" or not spec.checks:
+        return result
+    result["acceptance"] = {k: v for k, v in result.items() if k != "output"}
+    checks = [project_check(root, image, c) for c in spec.checks]
+    result["project_checks"] = checks
+    result["duration_seconds"] = round(
+        result["duration_seconds"] + sum(c["duration_seconds"] for c in checks), 3
+    )
+    for c in checks:
+        if c["status"] != "passed":
+            result.update(
+                status=c["status"],
+                exit_code=c["exit_code"],
+                output=f"{c['name']} {c['status']} (exit {c['exit_code']})\n{c['output'][-3900:]}",
+            )
+            break
+    return result
+
+
+def verify(
+    root: Path, spec: Verification, tests: Path, image: str, timeout: float
+) -> dict:
+    name = "factory-" + uuid4().hex
+    command = container_command(root, image, name, spec.command)
     start = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
         error = Path(tmp) / "error"

@@ -5,13 +5,13 @@ description: "Execute one already specified software-factory task against a name
 
 # Run one factory task
 
-1. Read the task, trusted profile and external tests. Check `uv run factory run --help`, timeouts and retry budget. Record the target HEAD and local changes. For self-development use [a separate snapshot](../factory-self-improve/SKILL.md).
-2. Both `run` and `resume` drain queued work. For one new task use a fresh private state directory outside the target. Set absolute `TARGET_REPO`, `TASK_FILE`, `PROFILE` and the authorized `AGENT` (`mock` or `codex`). Live calls require explicit authorization. The uv offline flag controls dependencies only.
+1. Read the task, trusted profile and external tests. If the operator wants reviewed presets from .factory/config.toml, append `--project-checks` to the command below. Check `factory run --help`, timeouts and retry budget. Record the target HEAD and local changes. For self-development use [a separate snapshot](../factory-self-improve/SKILL.md).
+2. Both `run` and `resume` drain queued work. For one new task use a fresh private state directory outside the target. Set absolute `TARGET_REPO`, `TASK_FILE`, `PROFILE` and the authorized `AGENT` (`mock` or `codex`). Live calls require explicit authorization.
 
 ```sh
 export FACTORY_HOME="$(mktemp -d)"
-uv run --offline factory run --repo "$TARGET_REPO" --task "$TASK_FILE" --verification "$PROFILE" --agent "$AGENT"
+factory run --repo "$TARGET_REPO" --task "$TASK_FILE" --verification "$PROFILE" --agent "$AGENT"
 ```
 
-3. Record the state directory, run ID and exit status. Keep the same FACTORY_HOME for `uv run --offline factory inspect "$RUN_ID"` and `uv run --offline factory status`. Exit 0 can mean queued. Check status before any resubmission. Let the harness handle retries.
+3. Record the state directory, run ID and exit status. Keep the same FACTORY_HOME for `factory inspect "$RUN_ID"` and `factory status`. Exit 0 can mean queued. Check status before any resubmission. Let the harness handle retries.
 4. Compare HEAD and working state. Report the agent, baseline, attempts, checks, duration, state and available artifacts under `$FACTORY_HOME/$RUN_ID`. Redact private diagnostics. Stop before integration.

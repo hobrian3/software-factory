@@ -95,3 +95,101 @@ except OSError:
     assert not subprocess.check_output(
         ["docker", "ps", "-q", "--filter", f"volume={repo}"]
     ).strip()
+
+
+def test_project_checks_and_feedback(repo, tmp_path, example):
+    from software_factory.models import Check
+    from software_factory.verification import verify_candidate
+
+    tests = tmp_path / "test_external.py"
+    tests.write_text("def test_external(execute):\n    assert execute([])==[]\n")
+    (repo / "test_project.py").write_text("def test_value():\n    assert 1 + 1 == 2\n")
+    spec = Verification.load(example / "verification.toml")
+    spec.image = "software-factory-python:local"
+    image = image_id(spec.image)
+    spec.checks = [
+        Check(
+            name="pytest",
+            command=["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"],
+        ),
+        Check(name="lint", command=["ruff", "check", "."]),
+        Check(name="format", command=["ruff", "format", "--check", "."]),
+        Check(
+            name="custom",
+            command=[
+                "python",
+                "-c",
+                "import os; assert os.getuid()==65534; assert not os.getenv('CODEX_API_KEY')",
+            ],
+        ),
+    ]
+    result = verify_candidate(repo, spec, tests, image)
+    assert result["status"] == "passed", result
+    assert [c["exit_code"] for c in result["project_checks"]] == [0] * 4
+    spec.checks = [
+        Check(
+            name="noisy",
+            command=["python", "-c", "print('x'*100000);raise SystemExit(9)"],
+        ),
+        Check(
+            name="slow", command=["python", "-c", "while True: pass"], timeout_seconds=2
+        ),
+    ]
+    result = verify_candidate(repo, spec, tests, image)
+    assert result["status"] == "failed" and "noisy" in result["output"]
+    failure, slow = result["project_checks"]
+    assert failure["exit_code"] == 9 and len(failure["output"]) <= 4096
+    assert slow["status"] == "timeout" and slow["exit_code"] == 124
+    assert not subprocess.check_output(
+        ["docker", "ps", "-q", "--filter", f"volume={repo}"]
+    ).strip()
+    tests.write_text("def test_external(execute):\n    assert execute([])==[42]\n")
+    result = verify_candidate(repo, spec, tests, image)
+    assert result["status"] == "failed" and "project_checks" not in result
+
+
+def test_project_failure_triggers_repair(factory, repo, example, tmp_path):
+    (repo / "test_validation.py").write_text(
+        'from processor import process\n\ndef test_validation():\n    assert process([{"id": ""}]) == []\n'
+    )
+    git(repo, "add", "test_validation.py")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "validation",
+    )
+    (tmp_path / "acceptance.py").write_text(
+        'def test_dedup(execute):\n    a = {"id":"a","type":"t","payload":{}}\n    assert execute([a,a]) == [a]\n'
+    )
+    profile = tmp_path / "verification.toml"
+    profile.write_text("""image="software-factory-python:local"
+command=["python","processor.py"]
+tests="acceptance.py"
+""")
+    factory("onboard", "--repo", repo, "--write")
+    key = factory(
+        "run",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--verification",
+        profile,
+        "--project-checks",
+    ).split()[1]
+    report = json.loads(factory("inspect", key))
+    first, second = report["attempts"]
+    assert first["acceptance"]["status"] == "passed" and first["status"] == "failed"
+    assert (
+        first["project_checks"][0]["exit_code"] == 1
+        and "test_validation" in first["feedback"]
+    )
+    assert (
+        second["project_checks"][0]["exit_code"] == 0 and report["status"] == "passed"
+    )
+    assert json.loads(factory("metrics"))["repair_attempts"] == 1

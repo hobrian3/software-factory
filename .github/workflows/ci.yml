@@ -1,0 +1,56 @@
+name: Factory CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.13.3"
+          python-version: "3.12"
+      - name: Install locked dependencies and cache verification image
+        run: |
+          uv sync --locked
+          docker pull python:3.12-slim
+          sh examples/python/build-image.sh
+      - name: Lint and format
+        run: |
+          uv run --offline ruff check .
+          uv run --offline ruff format --check .
+      - name: Unit tests
+        run: uv run --offline pytest -m 'not docker'
+      - name: Docker integration, repair, blocked recovery and isolation
+        run: uv run --offline pytest -m docker
+      - name: Install package and run offline from outside the checkout
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/constraints.txt"
+          uv tool install --constraint "$RUNNER_TEMP/constraints.txt" .
+          sh examples/events/setup.sh
+          tool_bin=$(uv tool dir --bin)
+          export PATH="$tool_bin:$PATH"
+          FACTORY_HOME=$(mktemp -d)
+          export FACTORY_HOME
+          cd "$RUNNER_TEMP"
+          factory --help
+          HOME=$(mktemp -d)
+          export HOME
+          factory skills install
+          factory skills install
+          test "$(find "$HOME/.agents/skills" -type l | wc -l)" -eq 6
+          factory skills list
+          factory skills uninstall
+          factory onboard --repo "$GITHUB_WORKSPACE/examples/events/.demo"
+          factory run --repo "$GITHUB_WORKSPACE/examples/events/.demo" --task "$GITHUB_WORKSPACE/examples/events/task.toml" --agent mock
+          factory status --json | python3 -c 'import json,sys; run, = json.load(sys.stdin); assert run["status"] == "passed" and run["attempt_count"] == 2'
+          factory metrics | python3 -c 'import json,sys; stats = json.load(sys.stdin); assert stats["repair_attempts"] == 1 and stats["success_rate"] == 1'

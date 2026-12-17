@@ -6,19 +6,8 @@ description: "Turn an engineering request into one software-factory task file wi
 # Create one verifiable task
 
 1. Inspect the target revision and the current behavior. Pick one outcome, one failing case, a passing control and an edge case. Use synthetic inputs. Map each requirement to an independent assertion.
-2. Follow [the example](../../../examples/events/task.toml) and [models.py](../../../src/software_factory/models.py). Supply `id`, `title`, `description`, exact relative UTF-8 file names in `allowed_paths`, and `acceptance_criteria`. Add read-only files via `context`. Functional work is the default. Reserve `kind = "documentation"` for explicit [documentation-only work](../../../docs/architecture.md#verification).
-3. Keep the trusted profile and standalone pytest file outside the target. Set `image`, `command` (argument array), `tests` (relative to the profile) and optionally `timeout_seconds`. Use the [execute fixture contract](../../../examples/events/acceptance/test_events.py). Functional checks must fail on the base and pass on the candidate. If the behavior cannot be exercised, identify the smallest prerequisite and mark the draft unverified.
-4. Validate both definitions from the trusted checkout with resolved paths. This checks the schema only. Review the test code, image and input locations separately.
+2. Write a new TOML file with non-empty `id`, `title`, `description`, `allowed_paths` (exact relative UTF-8 files), and `acceptance_criteria` (strings). Optional `context` lists extra read-only files. Functional checks must fail on the committed base and pass on the candidate. Reserve `kind = "documentation"` for documentation-only edits.
+3. Outside the target, write a trusted verification TOML with `image` (cached Docker image), `command` (argument array), `tests` (pytest file relative to profile) and optional `timeout_seconds`. Each host assertion must use the `execute` fixture to send JSON to the container and check its JSON response. Never import target code on the host. Add optional [[checks]] tables with a unique name, command array and timeout_seconds for native project tests in the same image. These supplement independent acceptance.
+4. Review the profile and tests separately. Check TOML syntax with Python 3.12+ and tomllib. Report syntax and schema checks separately. Never queue a run for validation.
 
-```sh
-uv run --offline python - "$TASK_FILE" "$PROFILE" <<'PYTHON'
-import sys
-from pathlib import Path
-from software_factory.models import Task, Verification
-Task.load(Path(sys.argv[1]))
-profile = Path(sys.argv[2])
-assert (profile.parent / Verification.load(profile).tests).is_file()
-PYTHON
-```
-
-Return paths, coverage and unresolved assumptions. Drafting never queues a run.
+Return paths, coverage and unresolved assumptions.

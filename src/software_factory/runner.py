@@ -4,11 +4,11 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import workspace
+from . import verification, workspace
 from .agents import Agent
 from .artifacts import Run, write
 from .models import Request, Task, Verification
-from .verification import image_id, verify
+from .verification import image_id
 
 
 def checked(path: Path, digest: str):
@@ -55,7 +55,9 @@ def deliver(
         run.save()
         if task.kind == "functional" and "baseline" not in report:
             run.event("checking_baseline")
-            baseline = verify(root, spec, suite, image, spec.timeout_seconds)
+            baseline = verification.verify(
+                root, spec, suite, image, spec.timeout_seconds
+            )
             write(run.path / "baseline.json", baseline)
             if baseline["status"] == "timeout":
                 raise RuntimeError("Baseline verification timed out")
@@ -107,10 +109,22 @@ def deliver(
                 feedback=feedback,
             )
             try:
-                proposal = agent.propose(
-                    request, report.get("agent_timeout_seconds", 300)
+                called = time.monotonic()
+                try:
+                    proposal = agent.propose(
+                        request, report.get("agent_timeout_seconds", 300)
+                    )
+                finally:
+                    report.setdefault("agent_calls", []).append(
+                        dict(
+                            attempt=number,
+                            duration_seconds=round(time.monotonic() - called, 3),
+                            usage=getattr(agent, "usage", None),
+                        )
+                    )
+                patch = workspace.apply(
+                    root, task, proposal, protect_checks=bool(spec.checks)
                 )
-                patch = workspace.apply(root, task, proposal)
                 if not patch:
                     raise ValueError("No changes from base commit")
             except subprocess.TimeoutExpired as exc:
@@ -148,7 +162,7 @@ def deliver(
                     }
                 else:
                     run.event("verifying", attempt=number)
-                    result = verify(root, spec, suite, image, spec.timeout_seconds)
+                    result = verification.verify_candidate(root, spec, suite, image)
                     if result["status"] == "failed":
                         failed.add(digest)
                 result["patch_sha256"] = digest
