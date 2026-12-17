@@ -179,12 +179,27 @@ Run `factory skills install`, confirm with `factory skills list`, then open Code
 
 ## Current limitations
 
-- Generation uses committed Git HEAD. Local verification uses the working tree and a committed development profile or trusted external profile.
-- One worker runs per local state directory. There is no persistent background service.
-- Independent acceptance supports JSON commands and Chromium scenarios. Project checks supplement acceptance. New harness profiles support local replay only.
-- Browser replay requires the original source revision, matching harness fingerprint, runtime images and browser settings. Keep the original installation. Visual comparisons depend on the rendering environment.
-- Scripted tests validate orchestration. Live agent effectiveness, review accuracy and cost savings have not been established.
-- Containers have no external network. Prepare dependencies in the image before running. Docker shares the host kernel, so use a trusted local host.
+**Design constraints**
+
+- `factory run` pins the target’s committed Git HEAD at submission so generation, repair and replay share a reproducible baseline. Use `factory verify` to check uncommitted work without an agent.
+- `factory verify` copies Git-reported edits and deletions plus nonignored untracked files. It uses current file contents even when a different version is staged. Git can hide edits marked `assume-unchanged`. Review `factory diff RUN_ID` to confirm what was tested.
+- One worker drains each state directory’s queue and exits when idle. There is no persistent worker.
+
+**Security boundaries**
+
+- Local verification uses a committed development profile or a trusted external profile and rejects Git-reported edits under `.factory/`. Keep independent acceptance checks and approved baselines outside the target.
+- Build or pull trusted images with dependencies in advance. Verification never pulls missing images. Containers have no external network access. Browser and service checks can reach the application over isolated loopback. Docker shares the host kernel.
+
+**Acceptance and unsupported workflows**
+
+- Browser acceptance uses Playwright with Chromium and needs no JSON command interface. Data checks send JSON to a command and compare its output with trusted examples. Legacy pytest acceptance also uses JSON commands and runs trusted tests on the host.
+- Project commands alone provide development feedback. They cannot establish independent acceptance. Portable bundles support legacy delivery runs only.
+
+**Replay compatibility**
+
+Local replay needs saved state, the original repository and reachable revision, matching verifier code and cached runtime images. Browser replay also checks the Chromium version, Playwright version and viewport. Rendering differences can affect visual comparisons. See [replay requirements](docs/architecture.md#replay).
+
+**Evidence limits** — Scripted tests validate orchestration. Live agent effectiveness, review accuracy and cost savings remain unverified.
 
 ## Further documentation
 
