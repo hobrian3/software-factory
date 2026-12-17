@@ -494,3 +494,54 @@ def test_navigation(page):
         b"ForeignRequestError"
         not in (tmp_path / "evidence/application.log").read_bytes()
     )
+
+
+def running_container(name):
+    import time
+
+    for _ in range(50):
+        container = subprocess.run(
+            ["docker", "inspect", "-f", "{{.Id}} {{.State.Running}}", name],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout.split()
+        if container and container[-1] == "true":
+            return container[0]
+        time.sleep(0.1)
+    else:
+        pytest.fail("Service never started")
+
+
+@pytest.mark.docker
+def test_dead_docker_client_cleanup(repo):
+    runtime = Profile.load(WEB / "verification.toml").harness.application
+    with harness.process(repo, runtime, ["sleep", "30"]) as (name, client):
+        identity = running_container(name)
+        client.kill()
+        client.wait(timeout=5)
+    try:
+        assert (
+            subprocess.run(
+                ["docker", "inspect", identity], capture_output=True, timeout=5
+            ).returncode
+            != 0
+        )
+    finally:
+        subprocess.run(["docker", "rm", "-f", identity], capture_output=True, timeout=5)
+
+
+@pytest.mark.docker
+def test_cleanup_ignores_wrong_owner(repo):
+    runtime = Profile.load(WEB / "verification.toml").harness.application
+    with harness.process(repo, runtime, ["sleep", "30"]) as (name, client):
+        running_container(name)
+        harness.remove_container(name, "software-factory.owner=unrelated")
+        assert (
+            subprocess.check_output(
+                ["docker", "inspect", "-f", "{{.State.Running}}", name], timeout=5
+            ).strip()
+            == b"true"
+        )
+        assert client.poll() is None
+    harness.remove_container(name, "software-factory.owner=unrelated")

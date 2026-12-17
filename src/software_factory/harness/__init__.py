@@ -52,10 +52,41 @@ def terminate_cleanly():
         signal.signal(signal.SIGTERM, previous)
 
 
+def remove_container(name, label):
+    # The client can exit before the service. A name alone may be reused.
+    identity = subprocess.check_output(
+        [
+            "docker",
+            "container",
+            "ls",
+            "-aq",
+            "--no-trunc",
+            "--filter",
+            f"name=^/{name}$",
+            "--filter",
+            f"label={label}",
+        ],
+        timeout=5,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ).strip()
+    if not identity:
+        return
+    if not re.fullmatch("[0-9a-f]{64}", identity):
+        raise RuntimeError("Unexpected Docker container identity")
+    result = subprocess.run(
+        ["docker", "rm", "-f", identity], capture_output=True, timeout=10
+    )
+    if result.returncode and b"No such container" not in result.stderr:
+        raise RuntimeError("Failed to remove verification container " + identity)
+
+
 @contextmanager
 def process(root, runtime, argv, service=None, data=b"", *, browser=False):
     name = "factory-" + uuid4().hex
     args = container_command(root, runtime.image, name, argv)
+    label = "software-factory.owner=" + uuid4().hex
+    args.insert(2, "--label=" + label)
     options = {
         "--cpus": runtime.cpus,
         "--memory": f"{runtime.memory_mb}m",
@@ -87,14 +118,9 @@ def process(root, runtime, argv, service=None, data=b"", *, browser=False):
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=5)
-                    subprocess.run(
-                        ["docker", "rm", "-f", name],
-                        capture_output=True,
-                        timeout=10,
-                        check=False,
-                    )
             finally:
-                proc.stdout.close()
+                with proc.stdout:
+                    remove_container(name, label)
 
 
 def execute(root, runtime, argv, service=None, data=b"", *, browser=False):
