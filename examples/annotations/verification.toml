@@ -1,0 +1,18 @@
+version = 1
+[project]
+name = "annotations"
+[harness]
+capabilities = ["browser"]
+retention = "always"
+
+[harness.application]
+image = "python:3.12-slim"
+start = ["python", "-B", "-m", "http.server", "8000", "--bind", "127.0.0.1"]
+ready_url = "http://127.0.0.1:8000/"
+timeout_seconds = 8
+
+[harness.browser]
+scenario = "scenario.py"
+baseline = "approved.png"
+tracing = "on-failure"
+screenshots = "always"

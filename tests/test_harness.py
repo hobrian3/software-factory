@@ -1,0 +1,358 @@
+import json
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from software_factory import harness
+from software_factory.harness.config import Job, Profile, inputs
+from software_factory.workspace import git
+
+WEB = Path(__file__).parents[1] / "examples/annotations"
+
+
+def commit(repo):
+    git(repo, "add", ".")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-m",
+        "setup",
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(image="--help"),
+        dict(env={"TOKEN": "secret"}),
+        dict(cwd="../"),
+        dict(memory_mb=5000),
+        dict(command=["-v"]),
+        dict(timeout_seconds=0),
+    ],
+)
+def test_limits(bad):
+    with pytest.raises(ValueError):
+        Job(**({"name": "test", "image": "runtime", "command": ["true"]} | bad))
+
+
+def test_profile_policy(tmp_path, repo, factory):
+    config = WEB / "verification.toml"
+    with pytest.raises(ValueError):
+        Profile.model_validate({**Profile.load(config).model_dump(), "version": 2})
+    spec = Profile.load(config).harness
+    spec.browser.baseline = None
+    (tmp_path / "scenario.py").write_text("def test_screen(page): page.screenshot()")
+    with pytest.raises(ValueError, match="assertion"):
+        inputs(tmp_path / "profile", spec, repo)
+    spec.application.ready_url = "https://example.com"
+    with pytest.raises(ValueError):
+        Profile.model_validate(dict(version=1, harness=spec.model_dump()))
+    (repo / "package.json").write_text(
+        '{"scripts":{"dev":"touch untrusted","test":"touch untrusted"}}'
+    )
+    info = json.loads(factory("onboard", "--repo", repo))
+    assert info["suggested_commands"]["test"] == ["npm", "run", "test"]
+    assert info["package_manager"] == "npm"
+    assert not (repo / "untrusted").exists()
+    assert "Missing verification profile" in factory("verify", "--repo", repo, code=2)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"{}", b"xxx", b'{"files":{"../x.png":"AA=="}}', b'{"files":{"0.zip":"bad"}}'],
+)
+def test_invalid_media(raw):
+    with pytest.raises(ValueError, match="Malformed"):
+        harness.decode(raw)
+
+
+@pytest.mark.docker
+def test_browser_repair(factory, tmp_path):
+    repo = shutil.copytree(WEB / "repo", tmp_path / "web")
+    git(repo, "init")
+    commit(repo)
+    doctor = json.loads(
+        factory("doctor", "--repo", repo, "--verification", WEB / "verification.toml")
+    )
+    assert doctor["browser"]["playwright"] == "1.56.0"
+    line = factory(
+        "run",
+        "--repo",
+        repo,
+        "--task",
+        WEB / "task.toml",
+        "--demo",
+        "--max-retries",
+        "1",
+    )
+    key = line.split()[1]
+    report = json.loads(factory("inspect", key))
+    bad, good = report["attempts"]
+    assert report["status"] == "passed"
+    assert bad["project_checks"][0]["checks"] == dict.fromkeys(
+        [
+            "test_filter",
+            "test_selection_after_refresh",
+            "test_annotation_target",
+            "visual",
+        ],
+        "AssertionError",
+    )
+    assert "test_filter" not in bad["feedback"]
+    assert set(good["project_checks"][0]["checks"].values()) == {"passed"}
+    folder = tmp_path / "state" / key
+    files = folder / "attempts/001/evidence"
+    assert (files / "3-diff.png").stat().st_size
+    assert (files / "0.aria").stat().st_size
+    with zipfile.ZipFile(files / "0.zip") as archive:
+        assert archive.read("trace.network") == b""
+        assert b'"params"' not in archive.read("trace.trace")
+    assert "app.js" in factory("diff", key)
+    assert json.loads(factory("replay", key))["matches"]
+    assert "private" in factory(
+        "bundle", "create", key, "--output", tmp_path / "export.tar", code=2
+    )
+    assert not git(repo, "status", "--porcelain")
+    (folder / "approved.png").write_bytes(b"changed")
+    assert "integrity mismatch" in factory("replay", key, code=2)
+
+
+@pytest.mark.docker
+def test_local_data(factory, repo, example, tmp_path):
+    args = ["verify", "--repo", repo, "--verification", example / "data.toml", "--json"]
+    bad = json.loads(factory(*args, code=1))
+    assert json.loads(factory("replay", bad["run_id"], code=1))["matches"]
+    correct = json.loads((example / "fixtures/2.json").read_text())["files"][0][
+        "content"
+    ]
+    (repo / "processor.py").write_text(correct)
+    (repo / "notes.txt").write_text("local edit")
+    before = git(repo, "status", "--porcelain")
+    result = json.loads(factory(*args))
+    assert result["agent"] == "none" and result["mode"] == "independent"
+    assert "notes.txt" in factory("diff", result["run_id"])
+    assert git(repo, "status", "--porcelain") == before
+    assert json.loads(factory("replay", result["run_id"]))["matches"]
+    assert "only to development" in factory(*args, "--capability", "data", code=2)
+    assert json.loads(factory("metrics"))["verification"]["total_runs"] == 2
+    assert (
+        json.loads(
+            factory("verify", "--repo", repo, "--task", example / "task.toml", "--json")
+        )["status"]
+        == "passed"
+    )
+
+
+@pytest.mark.docker
+def test_development(factory, repo, monkeypatch):
+    monkeypatch.setenv("PRIVATE_TOKEN", "hidden")
+    config = repo / ".factory/config.toml"
+    config.parent.mkdir()
+    config.write_text("""version=1
+[harness]
+capabilities=["commands"]
+[[harness.commands]]
+name="boundaries"
+image="python:3.12-slim"
+command=["sh","-ec","test -z \\"$PRIVATE_TOKEN\\" && test ! -e /var/run/docker.sock && test ! -w /app && test ! -e /app/.git/config && test $LABEL = local"]
+env={LABEL="local"}
+[[harness.commands]]
+name="extra"
+image="python:3.12-slim"
+required=false
+command=["false"]
+""")
+    commit(repo)
+    r = json.loads(
+        factory("verify", "--repo", repo, "--capability", "commands", "--json")
+    )
+    assert (
+        r["mode"] == "development"
+        and r["attempts"][0]["project_checks"][1]["status"] == "failed"
+    )
+    assert json.loads(factory("replay", r["run_id"]))["matches"]
+    config.write_text("checks=[]")
+    assert "Commit reviewed" in factory("verify", "--repo", repo, code=2)
+
+
+@pytest.mark.docker
+def test_service_failures(repo, tmp_path, monkeypatch):
+    spec = Profile.load(WEB / "verification.toml").harness
+    spec.application.timeout_seconds = 2
+    spec.browser.baseline = None
+    (tmp_path / "acceptance.py").write_bytes((WEB / "scenario.py").read_bytes())
+    names = []
+    build = harness.container_command
+
+    def track(root, image, name, argv):
+        names.append(name)
+        return build(root, image, name, argv)
+
+    monkeypatch.setattr(harness, "container_command", track)
+    spec.application.ready_url = "http://127.0.0.1:8001"
+    with pytest.raises(RuntimeError, match="readiness"):
+        harness.verify(repo, spec, tmp_path, tmp_path)
+    spec.application.start = ["false"]
+    with pytest.raises(RuntimeError, match="Application"):
+        harness.verify(repo, spec, tmp_path, tmp_path)
+    spec.browser.headless = False
+    assert harness.browser_check(spec, None)["chromium"]
+    spec.browser.headless = True
+    spec.browser.env = {"PLAYWRIGHT_BROWSERS_PATH": "/missing"}
+    with pytest.raises(RuntimeError, match="binaries"):
+        harness.browser_check(spec, None)
+    spec.browser.env = {}
+    spec.browser.image = "python:3.12-slim"
+    with pytest.raises(RuntimeError, match="Browser worker failed"):
+        harness.browser_check(spec, None)
+    with (
+        pytest.raises(KeyboardInterrupt),
+        harness.process(repo, spec.application, ["sleep", "30"]) as (_, proc),
+    ):
+        import time
+
+        time.sleep(0.5)
+        raise KeyboardInterrupt
+    assert proc.poll() is not None
+    assert not set(names).intersection(
+        subprocess.check_output(
+            ["docker", "ps", "-a", "--format", "{{.Names}}"], text=True
+        ).split()
+    )
+
+
+@pytest.mark.docker
+def test_service_command_and_timeout(repo, tmp_path):
+    spec = Profile.load(WEB / "verification.toml").harness
+    settings = dict(
+        application=spec.application,
+        capabilities=["commands"],
+        commands=[
+            Job(
+                image="python:3.12-slim",
+                name="http",
+                service=True,
+                command=[
+                    "python",
+                    "-c",
+                    "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8000/').status==200",
+                ],
+            ),
+            Job(
+                image="python:3.12-slim",
+                name="hang",
+                command=["sleep", "10"],
+                timeout_seconds=1,
+            ),
+        ],
+    )
+    profile = Profile(version=1, harness=settings)
+    report = harness.verify(repo, profile.harness, tmp_path, tmp_path)
+    assert [row["status"] for row in report["project_checks"]] == ["passed", "timeout"]
+    assert report["status"] == "failed" and report["duration_seconds"] < 10
+
+
+def test_duplicate_scenario_cannot_hide_an_assertion(tmp_path, repo):
+    spec = Profile.load(WEB / "verification.toml").harness
+    spec.browser.baseline = None
+    (tmp_path / "scenario.py").write_text(
+        "def test_save(page): assert page.title() == 'Saved'\n"
+        "def test_save(page): page.screenshot()\n"
+    )
+    with pytest.raises(ValueError, match="Duplicate browser test"):
+        inputs(tmp_path / "profile", spec, repo)
+
+
+def test_verify_error_is_json(factory, repo):
+    result = json.loads(factory("verify", "--repo", repo, "--json", code=2))
+    assert result["status"] == "unavailable" and "--task" in result["error"]
+
+
+@pytest.mark.docker
+def test_permissions_and_replay(factory, repo, example):
+    import os
+
+    args = ["verify", "--repo", repo, "--verification", example / "data.toml", "--json"]
+    processor = repo / "processor.py"
+    processor.write_text(
+        json.loads((example / "fixtures/2.json").read_text())["files"][0]["content"]
+    )
+    processor.chmod(0o600)
+    previous = os.umask(0o077)
+    try:
+        result = json.loads(factory(*args))
+    finally:
+        os.umask(previous)
+    assert processor.stat().st_mode & 0o777 == 0o600
+    assert json.loads(factory("replay", result["run_id"]))["matches"]
+
+
+@pytest.mark.docker
+def test_visual_difference_obeys_retention(tmp_path, factory):
+    repo = shutil.copytree(WEB / "repo", tmp_path / "app")
+    git(repo, "init")
+    commit(repo)
+    profile = tmp_path / "verification.toml"
+    profile.write_text(
+        (WEB / "verification.toml")
+        .read_text()
+        .replace('screenshots = "always"', 'screenshots = "never"')
+    )
+    for name in ("scenario.py", "approved.png"):
+        shutil.copy(WEB / name, tmp_path / name)
+    result = json.loads(
+        factory("verify", "--repo", repo, "--verification", profile, "--json", code=1)
+    )
+    attempt = result["attempts"][0]
+    assert attempt["project_checks"][0]["checks"]["visual"] == "AssertionError"
+    assert not any(name.endswith((".png", ".aria")) for name in attempt["evidence"])
+
+
+@pytest.mark.docker
+def test_candidate_startup_failure_consumes_attempt(tmp_path, factory):
+    repo = shutil.copytree(WEB / "repo", tmp_path / "app")
+    git(repo, "init")
+    commit(repo)
+    # The first proposal fails this service's startup check.
+    command = [
+        "python",
+        "-B",
+        "-c",
+        "from pathlib import Path; import http.server; "
+        "assert 'red' not in Path('app.js').read_text(); "
+        "http.server.test(HandlerClass=http.server.SimpleHTTPRequestHandler,bind='127.0.0.1',port=8000)",
+    ]
+    profile = tmp_path / "verification.toml"
+    profile.write_text(
+        "\n".join(
+            "start = " + json.dumps(command) if line.startswith("start =") else line
+            for line in (WEB / "verification.toml").read_text().splitlines()
+        )
+    )
+    for name in ("scenario.py", "approved.png"):
+        shutil.copy(WEB / name, tmp_path / name)
+    key = factory(
+        "run",
+        "--demo",
+        "--repo",
+        repo,
+        "--task",
+        WEB / "task.toml",
+        "--verification",
+        profile,
+        "--max-retries",
+        "0",
+        code=1,
+    ).split()[1]
+    report = json.loads(factory("inspect", key))
+    assert len(report["agent_calls"]) == len(report["attempts"]) == 1
+    assert report["attempts"][0]["project_checks"][0]["name"] == "application"
+    assert json.loads(factory("replay", key, code=1))["matches"]

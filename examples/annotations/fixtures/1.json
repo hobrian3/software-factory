@@ -1,0 +1,9 @@
+{
+  "summary": "Update annotation handling",
+  "files": [
+    {
+      "path": "app.js",
+      "content": "const records = ['Amber', 'Blue', 'Coral'];\nconst find = selector => document.querySelector(selector);\nlet selected;\nfunction select(id) {\n  selected = id;\n  find('h2').textContent = id;\n  find('textarea').value = localStorage.getItem('note:' + id) || '';\n  find('output').textContent = '';\n}\nfunction render() {\n  const query = find('#filter').value.toLowerCase();\n  find('nav').replaceChildren();\n  for (const id of records) {\n    if (query && !id.startsWith(query)) continue;\n    const button = document.createElement('button');\n    button.textContent = id;\n    button.onclick = () => select(id);\n    find('nav').append(button);\n  }\n}\nfind('#filter').oninput = render;\nfind('form').onsubmit = event => {\n  event.preventDefault();\n  localStorage.setItem('note:' + records[0], find('textarea').value);\n  find('output').textContent = 'Saved';\n};\nrender();\nselect(records[0]);\nfind('#save').style.background = 'red';\n"
+    }
+  ]
+}
