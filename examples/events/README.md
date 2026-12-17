@@ -15,6 +15,10 @@ The first fixture accepts blank IDs and invalid payloads. The second validates e
 - Append `--max-retries 0` to stop after the first failure and exit 1.
 - Replace `--demo` with `--agent codex` for a live run after authentication. Generation may vary.
 
+The [held-out regression](acceptance/holdout.py) verifies that `A` and `a` both survive duplicate delivery. It stays outside the six visible checks. Run `uv run --offline pytest -q tests/evaluation/test_review.py::test_real_verification_and_review_repair` to exercise it against both patches in Docker without model calls.
+
+For an authorized live exercise, use a fresh `--out` directory and replace `--demo` with `--agent codex --review enforced --max-retries 1`. Inspect the final digest and review history. A repair triggers fresh verification and review. If the first candidate passes, `factory review RUN_ID --json` requests another paid review. `factory replay RUN_ID` reruns the original public checks only.
+
 ## Adding a file
 
 ```sh

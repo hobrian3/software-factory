@@ -71,6 +71,7 @@ def test_isolation_and_timeout(repo, tmp_path, example, monkeypatch):
     spec = Verification.load(example / "verification.toml")
     image = image_id(spec.image)
     monkeypatch.setenv("CODEX_API_KEY", "secret-sentinel")
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "secret-sentinel")
     tests = tmp_path / "test_case.py"
     tests.write_text("def test_case(execute):\n    assert execute([]) is True\n")
     source = repo / "processor.py"
@@ -78,6 +79,7 @@ def test_isolation_and_timeout(repo, tmp_path, example, monkeypatch):
 from pathlib import Path
 assert os.getuid()==65534
 assert 'CODEX_API_KEY' not in os.environ
+assert 'COPILOT_GITHUB_TOKEN' not in os.environ
 assert os.listdir('/sys/class/net')==['lo']
 assert not Path('/var/run/docker.sock').exists()
 assert not Path('/app/.git/config').exists()

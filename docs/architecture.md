@@ -46,6 +46,50 @@ Trust the local operator, Git administrative configuration, factory installation
 - Candidate containers see only the disposable source tree mounted read-only at `/app`, with Git metadata masked. They receive no host credentials, Docker socket or external network. The factory never falls back to host execution.
 - Containers use UID/GID 65534, a read-only root, dropped capabilities, no privilege escalation, one CPU, 512 MiB memory, 64 processes, 32 MiB temporary storage and 64 KiB combined output per invocation. A timeout kills the pytest process group and requests container removal. A daemon outage can prevent cleanup.
 
+### Provider boundaries
+
+Each live role gets a fresh process outside the target. The provider receives serialized input, never the working directory. Only the factory applies a validated proposal. SQLite records the selected providers and requested models so resume uses the same configuration. A missing provider or failed implementation process blocks the task. Supply the prerequisite to the worker before resuming. No provider fallback occurs.
+
+The Copilot adapter pipes the prompt on stdin. It uses a private temporary home, disables built-in MCP servers, custom instructions, updates and session sync, and denies shell, read, write and URL permissions. CLI 1.0.128 treats an empty tool list as the defaults, so the allowlist names a nonexistent tool. Recheck tool visibility when upgrading. The CLI is trusted software with access to its own token. The tool policy supplements Docker isolation for candidate execution.
+
+Copilot text rendering can alter Python source. The adapter requires one tool-free JSONL assistant message and a successful result, then validates the embedded JSON against the same role schema as Codex. Only numeric model token counters enter usage metrics. Premium request units and AI credits are not dollar costs.
+
+## Independent review
+
+After deterministic success the factory reconstructs the pinned tree and checks the patch and candidate digests. Each independent review gets a fresh read-only session in an empty temporary directory with serialized task and acceptance criteria, diff, selected before/after sources, repository guidance, original architecture document (up to 64 KB) and deterministic outcomes. Private implementation messages and trusted test code stay out of the review request. Treat findings as untrusted suggestions. A review cannot grant merge authority or override failed checks.
+
+- **Off** skips review, including for historical runs. **Advisory** records findings or provider errors without changing deterministic success.
+- **Enforced** sends critical and high findings back for repair. Each changed candidate must pass verification and fresh review. Generation shares `--max-retries` across both stages. Reviews use `--agent-timeout` within the worker deadline. Repeated blocked patches and exhausted budgets require a new task. For unavailable, malformed or inconclusive reviews, resolve the cause and resume the blocked run to retry review.
+- `factory review` needs the original Git revision and intact local evidence. It appends a separate advisory result without changing delivery status. Exit codes are 0 for passed, 1 for another verdict and 2 for errors. For demonstration runs, `--review-fixtures DIR` reads `1.json`, `2.json`, etc. by review iteration using the [v1 response schema](../src/software_factory/review_result.py).
+
+SQLite and the report bind each review to its patch SHA-256 and write-once `reviews/REVIEW_ID.json` digest. Repair outcomes link attempts to reviews separately. Metrics group by reviewer execution type, independently of implementation type. Pass rate uses completed reviews. Repair success counts attempts followed by a passing review. Unreported model identifiers and costs remain null. Bundles carry references for the final patch only, excluding finding text. Replay never runs a reviewer.
+
+## Review evaluation
+
+[Regression fixtures](../src/software_factory/evaluation/corpus.py) pair each task with two implementations against a neutral one-commit repository. Both must pass the same public check. A separate Docker probe checks the exact expected output or known failure before any review. The reviewer receives one candidate at a time through the ordinary read-only interface. No paired solution, labels, hidden tests or evaluation metadata are sent.
+
+Each experiment has a private queue and `evaluation.json` under `FACTORY_HOME/evaluations/ID`. Its reviews stay out of delivery metrics. The default scripted control should miss every defect. For an authorized live pilot, `factory eval review --suite identifiers --live --max-calls 2 --model MODEL` requests two Codex reviews by default. Add `--review-agent copilot` to select Copilot. Calls equal twice the scenario count times `--repeat`. The CLI rejects budgets above 40 or below the required count. Each call has a 90-second timeout. These bounds do not cap tokens or billing. Provider failures are recorded without retries and return exit code 1.
+
+- A detection requires the annotated file, line, category and evidence of both mechanism and consequence. Matching uses case-insensitive expressions over description and evidence. Check ambiguous paraphrases or additional findings manually.
+- Candidate counts give one hit or miss per defective candidate. Any finding on a control counts as a false positive. A clean pass is a true negative. Empty inconclusive control reviews and provider failures are reported separately and excluded from rate denominators.
+- Finding counts credit at most one match per defect. Extra findings count as false positives. Severity accuracy uses matched findings. Unknown usage and undefined rates are null.
+- Consistency measures the fraction of repeated candidates with identical outcomes, verdicts and finding locations, categories and severities across all repeats. Candidates with execution failures are excluded. Agreement alone cannot establish accuracy.
+
+### Test effectiveness
+
+Functional submissions must change implementation beyond tests and documentation. Existing project tests and verification configuration are protected when project checks are enabled. Changed Python tests receive advisory `test_quality_flags` for missing assertions, mocking, skips or changes to existing verification. These heuristics can miss defects and flag legitimate mocks.
+
+Use `factory eval run --suite identifiers --tests FILE` for a standalone pytest file importing `process` from `processor`. Build the check image with `sh examples/python/build-image.sh`. The factory probes the same file against both variants in isolated containers after the trusted hidden checks. A surviving defect suggests insufficient coverage. Failure against the reference warrants checking the specification or test setup. Warnings return exit 1. A clean probe does not promote a test into trusted acceptance.
+
+### Implementation benchmark
+
+`factory eval compare` plans the identifier pilot. A/B are one-shot Codex/Copilot adapter baselines, with the same isolated input and external scoring as factory runs. They receive no feedback or retries. C/D enable factory repair. E/F add enforced same-provider review. G/H pair Codex implementation with Copilot review and the reverse. All configurations share a pinned source revision, verification image and public checks. Hidden checks run only after successful delivery and never feed repair. Use the reported directory as `--out` for inspection and deterministic replay of public checks.
+
+- `factory eval compare --configs DFGH --max-retries 0` previews the seven-call authentication smoke test. After authorization, append `--live --max-calls 7`. Pin provider models with `--codex-model` and `--copilot-model`.
+- The default pilot allows one repair per factory task, at most 14 implementation calls and eight reviews. The full `--suite regression` matrix requires up to 242 calls. Split live runs into batches within the 40-call limit. Budgets count adapter invocations, not internal provider requests or billed tokens.
+- `--demo` uses a deliberately failing proposal, a predetermined correction if allowed, and scripted passes for review. Provider names in the plan describe the intended live configurations only.
+- Rates use all tasks in each configuration. Check `hidden_evaluated` for coverage. Repair effectiveness counts repaired tasks that pass delivery and hidden checks. Recorded resumes count as interventions. Blocked runs measure intervention required separately. Execution duration includes review. Use the paired review corpus for precision and recall since generated defects lack independent annotations.
+
 ## State and recovery
 
 The default state directory is `$XDG_STATE_HOME/software-factory` or `~/.local/state/software-factory`. Override it with `FACTORY_HOME` or `--out PATH`. Keep it outside the target.

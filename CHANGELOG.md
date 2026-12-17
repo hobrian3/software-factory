@@ -2,6 +2,10 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/layer6ai-labs/software-factory/releases) for published assets.
 
+## v0.4.0 — Independent Review and Failure Prevention
+
+**Unreleased.** Codex and GitHub Copilot CLI can be selected independently for implementation and review. Optional advisory and enforced reviews bind findings to verified patches. Standalone review, repair history and separate review metrics preserve agent-free replay. Paired Docker evaluations measure defect detection, test effectiveness and review consistency. Budgeted comparisons separate one-shot proposals from factory repair and review.
+
 ## v0.3.0 — Portable Execution and Reproducible Verification
 
 **Prepared for release.** [Release notes and upgrade guidance](.github/releases/v0.3.0.md)

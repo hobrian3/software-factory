@@ -1,4 +1,4 @@
-import hashlib
+import fcntl
 import json
 import os
 import sqlite3
@@ -8,14 +8,18 @@ import tomllib
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 import typer
 
 from .agents import LIVE_AGENTS
+from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Run, connect, now, write
 from .discovery import discover
+from .evaluation import CASES, experiment, validate
+from .evaluation.benchmark import CONFIGS, compare
+from .execution.review import evaluate
 from .execution.worker import drain
 from .metrics import breakdown
 from .models import Task, Verification
@@ -25,6 +29,10 @@ from .workspace import git, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
+evaluations = typer.Typer(
+    help="Measure review quality against isolated reference cases."
+)
+app.add_typer(evaluations, name="eval")
 bundles = typer.Typer(help="Export and validate execution bundles.")
 app.add_typer(bundles, name="bundle")
 DEFAULT = (
@@ -46,17 +54,45 @@ def factory():
     """Generate and independently verify a local Git patch."""
 
 
+def show_review(entry):
+    typer.echo(
+        f"AI review ({entry['mode']}, {entry['execution_type']}): {entry['verdict'] or entry.get('error')}"
+    )
+    if entry.get("summary"):
+        typer.echo(entry["summary"])
+    for item in entry["findings"]:
+        typer.echo(
+            f"  [{item['severity']}] {item['file']}:{item['line']} {item['description']} — {item['recommendation']}"
+        )
+
+
 def outcome(run: Run):
     state = run.report["status"]
     typer.echo(
         f"{state} after {len(run.report['attempts'])} attempt(s). Artifacts in {run.path}"
     )
+    if run.report.get("review_mode", "off") != "off" and run.report.get("attempts"):
+        last = run.report["attempts"][-1]
+        typer.echo(
+            f"Deterministic verification: {last['status'] if 'exit_code' in last else 'not run'}"
+        )
+        for entry in run.report.get("reviews", []):
+            if entry["attempt"] == last["number"]:
+                show_review(entry)
     if "error" in run.report:
         typer.echo(run.report["error"], err=True)
     if state == "blocked":
         raise typer.Exit(3)
     if state == "failed":
         raise typer.Exit(1)
+
+
+def reviewer_name(name):
+    if name is None:
+        return DEFAULT_REVIEWER
+    if name not in LIVE_REVIEWERS:
+        raise ValueError("Choose --review-agent from " + ", ".join(LIVE_REVIEWERS))
+    return name
 
 
 def revision(repo: Path) -> str:
@@ -74,6 +110,11 @@ def run(
     task: Path = typer.Option(..., exists=True, dir_okay=False),
     verification: Path | None = None,
     agent: str | None = None,
+    agent_model: str | None = None,
+    review: Literal["off", "advisory", "enforced"] = "off",
+    review_agent: str | None = None,
+    review_model: str | None = None,
+    review_fixtures: Path | None = None,
     demo: bool = typer.Option(
         False, "--demo", help="Testing only. Use numbered fixture proposals."
     ),
@@ -91,13 +132,24 @@ def run(
 ):
     """Submit committed HEAD and drain the queue unless --queue-only."""
     try:
-        if demo and agent:
+        if review == "off" and (
+            review_agent is not None or review_model or review_fixtures
+        ):
+            raise ValueError("Select --review advisory or enforced")
+        if review_fixtures and (not demo or review_model or review_agent is not None):
+            raise ValueError(
+                "Scripted review requires --demo and no live reviewer or model"
+            )
+        provider = reviewer_name(review_agent)
+        if demo and (agent or agent_model):
             raise ValueError("Choose either --demo or a live --agent")
         if not demo:
             agent = agent or os.getenv("FACTORY_AGENT")
             if agent not in LIVE_AGENTS:
                 raise ValueError(
-                    "Configure --agent codex or FACTORY_AGENT=codex. Use --demo for testing."
+                    "Configure --agent or FACTORY_AGENT with "
+                    + ", ".join(LIVE_AGENTS)
+                    + ". Use --demo for testing."
                 )
             if fixtures:
                 raise ValueError("--fixtures requires --demo")
@@ -123,18 +175,21 @@ def run(
         base = revision(repo)
         with closing(connect(out)) as db:
             record = Run(out, db)
-            for name, file, dest in [
-                ("task", task, "task.toml"),
-                ("verification", verification, "verification.toml"),
-                ("tests", tests, "acceptance.py"),
-            ]:
-                data = policy if name == "verification" else file.read_bytes()
-                (record.path / dest).write_bytes(data)
-                record.report[name + "_sha256"] = hashlib.sha256(data).hexdigest()
-            record.transition(
-                "queued",
+            record.enqueue(
+                task.read_bytes(),
+                policy,
+                tests.read_bytes(),
                 repo=str(repo),
                 task_id=definition.id,
+                agent_model=agent_model,
+                review_mode=review,
+                review_agent=("scripted" if review_fixtures else provider)
+                if review != "off"
+                else None,
+                review_model=review_model,
+                review_fixtures=str(review_fixtures.resolve())
+                if review_fixtures
+                else None,
                 base_commit=base,
                 agent="scripted" if demo else agent,
                 execution_type="scripted" if demo else "live",
@@ -217,6 +272,138 @@ def operation(name):
     ) as exc:
         typer.echo(f"{name} unavailable: {str(exc)[:500]}", err=True)
         raise typer.Exit(2) from exc
+
+
+@evaluations.command("list")
+def list_evaluations():
+    """List corpus scenarios and benchmark configurations."""
+    typer.echo(
+        json.dumps(
+            dict(scenarios=[c.name for c in CASES], configs=list(CONFIGS)), indent=2
+        )
+    )
+
+
+@evaluations.command("run")
+def validate_evaluations(
+    out: Output = DEFAULT,
+    suite: str = "regression",
+    tests: Path | None = typer.Option(
+        None,
+        exists=True,
+        dir_okay=False,
+        help="Probe one generated pytest file against both variants.",
+    ),
+):
+    """Validate the paired corpus in Docker without model calls."""
+    with operation("Evaluation"):
+        report = validate(out, suite, tests)
+    typer.echo(json.dumps(report, indent=2))
+    if report["test_quality_flags"]:
+        raise typer.Exit(1)
+
+
+@evaluations.command("compare")
+def compare_evaluations(
+    out: Output = DEFAULT,
+    suite: str = "identifiers",
+    configs: str = typer.Option("ABCDEFGH", help="Letters A–H, for example DFGH."),
+    max_retries: int = typer.Option(1, min=0, max=1),
+    live: bool = typer.Option(False, "--live"),
+    demo: bool = typer.Option(False, "--demo"),
+    max_calls: int | None = typer.Option(None, min=1, max=40),
+    codex_model: str | None = None,
+    copilot_model: str | None = None,
+):
+    """Print a budget plan. Execute only with --demo or --live --max-calls N."""
+    with operation("Benchmark"):
+        report = compare(
+            out,
+            suite,
+            configs,
+            max_retries,
+            live,
+            demo,
+            max_calls,
+            dict(codex=codex_model, copilot=copilot_model),
+        )
+    typer.echo(json.dumps(report, indent=2))
+    if any(row["status"] == "blocked" for row in report.get("rows", [])):
+        raise typer.Exit(3)
+
+
+@evaluations.command("review")
+def evaluate_review(
+    out: Output = DEFAULT,
+    suite: str = "regression",
+    repeat: int = typer.Option(1, min=1, max=10),
+    live: bool = typer.Option(
+        False, "--live", help="Request live reviews. Requires --max-calls."
+    ),
+    model: str | None = None,
+    review_agent: str | None = None,
+    max_calls: int | None = typer.Option(None, min=1, max=40),
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+):
+    """Run paired Docker checks. Default reviewer always passes as a scripted control."""
+    with operation("Evaluation"):
+        if not live and review_agent is not None:
+            raise ValueError("--review-agent requires --live")
+        report = experiment(
+            out, suite, repeat, live, model, max_calls, reviewer_name(review_agent)
+        )
+    if as_json:
+        typer.echo(json.dumps(report))
+    else:
+        typer.echo(f"{report['execution_type']} reviews in {report['directory']}")
+        typer.echo(json.dumps(report["metrics"], indent=2))
+    if report["metrics"]["execution_failures"]:
+        raise typer.Exit(1)
+
+
+@app.command()
+def review(
+    run_id: str,
+    out: Output = DEFAULT,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+    review_agent: str | None = None,
+    review_model: str | None = None,
+    review_fixtures: Path | None = None,
+):
+    """Request a fresh advisory review of a verified saved candidate. Defaults to live Codex."""
+    with (
+        operation("Review"),
+        closing(connect(out)) as db,
+        (out / "worker.lock").open("a") as lock,
+    ):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Worker busy") from exc
+        run = Run.load(out, db, run_id)
+        if review_fixtures and (
+            review_agent is not None
+            or review_model
+            or run.report["agent"] not in ("scripted", "mock")
+        ):
+            raise ValueError("Review fixtures are only for demonstration runs")
+        entry = evaluate(
+            run,
+            mode="advisory",
+            model=review_model,
+            provider=reviewer_name(review_agent),
+            fixtures=review_fixtures,
+            standalone=True,
+        )
+    if as_json:
+        typer.echo(json.dumps(entry, indent=2))
+    else:
+        typer.echo("Deterministic verification: passed")
+        show_review(entry)
+    if entry["status"] != "completed":
+        raise typer.Exit(2)
+    if entry["verdict"] != "passed":
+        raise typer.Exit(1)
 
 
 @bundles.command("create")

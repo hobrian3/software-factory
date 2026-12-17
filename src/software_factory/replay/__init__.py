@@ -84,9 +84,9 @@ def read_checked(path, expected):
     return data
 
 
-def recorded_manifest(run: Run):
+def recorded_manifest(run: Run, *, running=False):
     report = run.report
-    if report["status"] not in ("passed", "failed"):
+    if not running and report["status"] not in ("passed", "failed"):
         raise ValueError("Replay requires a completed run")
     if "manifest_sha256" not in report:
         if report.get("schema_version", 1) < 3:
@@ -121,6 +121,22 @@ def check_environment(manifest):
         raise ValueError(f"Required Docker image unavailable: {image}") from exc
 
 
+def reconstruct(folder: Path, manifest):
+    root = folder / "source"
+    repo = Path(manifest["repo"])
+    base = manifest["base_commit"]
+    try:
+        if not repo.is_dir():
+            raise ValueError(f"Original repository unavailable: {repo}")
+        workspace.snapshot(repo, root, base)
+        workspace.git(root, "apply", "--index", str(folder / "change.patch"))
+    except subprocess.SubprocessError as exc:
+        raise ValueError(f"Cannot reconstruct patch at base commit {base}") from exc
+    if tree_hash(root) != manifest["candidate_sha256"]:
+        raise ValueError("Reconstructed candidate tree mismatch")
+    return root
+
+
 def reverify(run: Run):
     manifest = recorded_manifest(run)
     check_environment(manifest)
@@ -131,18 +147,7 @@ def reverify(run: Run):
             data = read_checked(run.path / name, manifest["artifacts"][name])
             (folder / name).write_bytes(data)
         spec = Verification.load(folder / "verification.toml")
-        root = folder / "source"
-        repo = Path(manifest["repo"])
-        base = manifest["base_commit"]
-        try:
-            if not repo.is_dir():
-                raise ValueError(f"Original repository unavailable: {repo}")
-            workspace.snapshot(repo, root, base)
-            workspace.git(root, "apply", "--index", str(folder / "change.patch"))
-        except subprocess.SubprocessError as exc:
-            raise ValueError(f"Cannot reconstruct patch at base commit {base}") from exc
-        if tree_hash(root) != manifest["candidate_sha256"]:
-            raise ValueError("Reconstructed candidate tree mismatch")
+        root = reconstruct(folder, manifest)
         suite = (folder / "acceptance.py").rename(folder / "test_acceptance.py")
         result = verification.verify_candidate(root, spec, suite, image)
 

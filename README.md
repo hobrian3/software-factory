@@ -12,7 +12,10 @@ flowchart TD
     B --> C[Coding agent]
     C --> D[Independent verification]
     D --> E{Passed?}
-    E -->|Yes| F[Patch and report for review]
+    E -->|Yes| R{Review policy}
+    R -->|Off, advisory or cleared| F[Patch and report for review]
+    R -->|Blocking findings and budget| H
+    R -->|Unresolved| J
     E -->|No| G{Retry available?}
     G -->|Yes| H[Return diagnostics to agent]
     H --> C
@@ -21,7 +24,8 @@ flowchart TD
     D -->|Blocked| J
     J --> K[Operator resolves blocker and resumes]
     K --> L[Restore last completed attempt]
-    L --> C
+    L -->|Verified| R
+    L -->|Needs implementation| C
 ```
 
 For functional tasks, the factory first checks that the acceptance suite fails on the original commit. A candidate must pass that same suite and any configured project checks. Blocked tasks release the worker so independent work can continue.
@@ -66,21 +70,52 @@ From the target repository root, run `factory onboard --repo .` to inspect depen
 
 Start with the [example task](examples/events/task.toml), [verification profile](examples/events/verification.toml) and [acceptance tests](examples/events/acceptance/test_events.py). Keep the profile and tests outside the target. **The acceptance file runs on the host.** Review it before submission and use a trusted, locally cached image.
 
-Normal runs require an authenticated Codex CLI and either `--agent codex` or `FACTORY_AGENT=codex`. For fixture-based tests, use `--demo` instead. An unconfigured run stops before submission.
+Choose a coding agent with `--agent codex`, `--agent copilot` or the equivalent `FACTORY_AGENT` setting. For fixture-based tests, use `--demo`. An unconfigured run stops before submission.
+
+- **Codex** requires an authenticated Codex CLI.
+- **GitHub Copilot** requires the [standalone CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) on `PATH` and a [Copilot token](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli) supplied as `COPILOT_GITHUB_TOKEN` in the worker environment. The adapter uses a temporary home and ignores stored logins, `GH_TOKEN` and `GITHUB_TOKEN`. Keep credentials out of tasks and command arguments.
 
 ```sh
 factory run --repo . --task ../tasks/task.toml \
   --verification ../checks/verification.toml --agent codex
 ```
 
+### Independent review
+
+Select the reviewer independently. This example requires both providers to be configured.
+
+```sh
+factory run --repo . --task ../tasks/task.toml \
+  --agent copilot --review advisory --review-agent codex
+```
+
+Use `--review-agent codex` (default) or `--review-agent copilot` with `run`, `review` or `eval review --live`.
+
+Review defaults to `off`. Add `--review advisory` to record findings without repair, or `--review enforced` to require a completed, conclusive review and resolve critical or high findings within the existing retry budget. Use `--agent-model` and `--review-model` to select models separately.
+
+**Enabling review requests a live reviewer even with scripted implementation** (`--demo`). For offline testing, pair `--demo` with `--review-fixtures DIR` and supply numbered review responses. See [review policy and data sent](docs/architecture.md#independent-review).
+
+### Evaluate implementations, reviews and tests
+
+| Command | Default behavior |
+| --- | --- |
+| `factory eval list` | List scenarios and benchmark configurations. |
+| `factory eval run` | Validate all 11 defective/reference pairs in Docker. |
+| `factory eval run --suite identifiers --tests test_generated.py` | Probe one pytest file against both implementations. Requires the [Python check image](examples/python/build-image.sh). |
+| `factory eval review --suite regression --json` | Score an always-pass scripted reviewer. Use `--repeat 2` to check consistency. |
+| `factory eval compare` | Print the one-scenario A–H pilot budget. Add `--demo` for scripted execution. |
+
+Live evaluation requires `--live` and `--max-calls`. A single reviewer pass over the corpus requests 22 calls. [Scoring](docs/architecture.md#review-evaluation) and [benchmark controls](docs/architecture.md#implementation-benchmark) explain which results can be compared.
+
 ### Inspect and recover
 
 | Command | Purpose |
 | --- | --- |
 | `factory status` | List runs newest first. Add `--json` for scripts. |
-| `factory inspect RUN_ID` | Read the full JSON report, including attempts and diagnostics. |
+| `factory inspect RUN_ID` | Read attempts, deterministic results and recorded reviews without a model call. |
+| `factory review RUN_ID [--json]` | Request a fresh live advisory review of a saved verified patch. |
 | `factory replay RUN_ID` | Recheck the saved candidate without an agent and compare results as JSON. See [replay requirements](docs/architecture.md#replay). |
-| `factory metrics` | View live, scripted and replay metrics separately. |
+| `factory metrics` | View live, scripted and replay metrics and compare implementations under `by_agent`. |
 | `factory worker` | Drain queued tasks and exit when idle. |
 | `factory resume RUN_ID` | Continue a blocked run after fixing its prerequisite. |
 
@@ -101,7 +136,7 @@ factory replay --bundle run.tar --sha256 "$TRUSTED_SHA256"
 
 ## Codex integration
 
-Review selected source and diagnostics before sharing them with Codex. Live calls may incur charges. Replay never calls a coding agent.
+Review selected source and diagnostics before sharing them with either provider. Live calls may incur charges. Replay never calls a coding agent.
 
 Run `factory skills install`, confirm with `factory skills list`, then open Codex in a project. The installer links the packaged skills into `~/.agents/skills` and preserves conflicting entries. Run `factory skills uninstall` before moving or removing the tool.
 

@@ -8,7 +8,9 @@ from .. import replay, verification, workspace
 from ..agents import Agent
 from ..artifacts import Run, write
 from ..models import Request, Task, Verification
+from ..test_quality import flags, test_path
 from ..verification import image_id
+from .review import gate
 
 
 def checked(path: Path, digest: str):
@@ -89,13 +91,20 @@ def deliver(
                     report["patch_sha256"],
                 )
                 workspace.git(root, "apply", "--index", str(patch.resolve()))
-            if last["status"] == "passed":
-                run.finish("passed")
-                return
             if last["status"] == "repeated":
                 run.finish("failed", failure_class="terminal")
                 return
-        for number in range(len(attempts) + 1, retries + 2):
+        while True:
+            repair_of = None
+            if attempts and attempts[-1]["status"] == "passed":
+                repair = gate(run)
+                if not repair:
+                    run.finish("passed")
+                    return
+                repair_of, feedback = repair
+            number = len(attempts) + 1
+            if number > retries + 1:
+                break
             start = time.monotonic()
             folder = run.path / "attempts" / f"{number:03d}"
             folder.mkdir(parents=True, exist_ok=True)
@@ -118,6 +127,7 @@ def deliver(
                     report.setdefault("agent_calls", []).append(
                         dict(
                             attempt=number,
+                            review_repair_of=repair_of,
                             duration_seconds=round(time.monotonic() - called, 3),
                             usage=getattr(agent, "usage", None),
                         )
@@ -145,7 +155,24 @@ def deliver(
                     .split("\0")[:-1]
                 )
                 docs_only = all(map(is_documentation, changed_files))
-                if task.kind == "functional" and docs_only:
+                warnings = {}
+                for name in changed_files:
+                    if test_path(name) and name.endswith(".py"):
+                        issues = flags((root / name).read_text())
+                        if workspace.git(root, "ls-tree", "HEAD", "--", name):
+                            issues.append("existing_verification_changed")
+                        if issues:
+                            warnings[name] = issues
+                if (
+                    task.kind == "functional"
+                    and not docs_only
+                    and all(test_path(n) or is_documentation(n) for n in changed_files)
+                ):
+                    result = dict(
+                        status="rejected",
+                        output="Functional work requires implementation beyond tests and documentation.",
+                    )
+                elif task.kind == "functional" and docs_only:
                     result = {
                         "status": "rejected",
                         "output": "Functional tasks require a behavioral change beyond documentation.",
@@ -165,6 +192,8 @@ def deliver(
                     result = verification.verify_candidate(root, spec, suite, image)
                     if result["status"] == "failed":
                         failed.add(digest)
+                if warnings:
+                    result["test_quality_flags"] = warnings
                 result["patch_sha256"] = digest
                 if digest != report.get("patch_sha256") and "exit_code" not in result:
                     report.pop("manifest_sha256", None)
@@ -176,6 +205,8 @@ def deliver(
                     changed_files=changed_files,
                 )
                 (run.path / "change.patch").write_bytes(patch)
+            if repair_of:
+                result["review_repair_of"] = repair_of
             feedback = result.pop("output")
             result.update(
                 number=number, attempt_seconds=round(time.monotonic() - start, 3)
@@ -193,9 +224,6 @@ def deliver(
             attempts.append(result)
             run.event("attempt_finished", attempt=number, result=result["status"])
             run.save()
-            if result["status"] == "passed":
-                run.finish("passed")
-                return
             if result["status"] == "repeated":
                 break
         run.finish("failed", failure_class="terminal")

@@ -28,7 +28,10 @@ def execute(run: Run):
         )
         tests = checked(run.path / "acceptance.py", r["tests_sha256"])
         if r["agent"] in LIVE_AGENTS:
-            agent = LIVE_AGENTS[r["agent"]]()
+            provider = LIVE_AGENTS[r["agent"]]
+            agent = (
+                provider(model=r["agent_model"]) if r.get("agent_model") else provider()
+            )
         elif r["agent"] in ("mock", "scripted"):
             agent = ScriptedAgent(Path(r["fixtures"]))
         else:

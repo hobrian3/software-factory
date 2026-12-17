@@ -33,7 +33,33 @@ INPUTS = {"task.toml", "verification.toml", "acceptance.py", "change.patch"}
 HEX = r"^[a-f0-9]{64}$"
 
 
+class ReviewReference(Model):
+    review_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    patch_sha256: str = Field(pattern=HEX)
+    artifact_sha256: str = Field(pattern=HEX)
+    status: str
+    verdict: str | None
+    execution_type: str
+    provider: str
+    model: str | None
+    mode: str
+    iteration: int
+
+
+def references(run):
+    for record in run.report.get("reviews", []):
+        if record["patch_sha256"] == run.report["patch_sha256"]:
+            ref = ReviewReference(
+                **{key: record[key] for key in ReviewReference.model_fields}
+            )
+            read_checked(
+                run.path / "reviews" / (ref.review_id + ".json"), ref.artifact_sha256
+            )
+            yield ref
+
+
 class Bundle(Model):
+    reviews: list[ReviewReference] = Field(default_factory=list)
     version: int
     run_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     generation: str = Field(pattern=r"^(live|scripted|unknown)$")
@@ -128,6 +154,8 @@ def validate(m):
         raise ValueError("Invalid snapshot mode")
     if not INPUTS <= m.artifacts.keys() or len(m.artifacts) > MAX_FILES:
         raise ValueError("Missing or excessive bundle inputs")
+    if any(r.patch_sha256 != m.artifacts["change.patch"] for r in m.reviews):
+        raise ValueError("Review reference is for a different patch")
     for name, digest in m.artifacts.items():
         safe_name(name)
         if not re.fullmatch(HEX, digest) or (
@@ -219,6 +247,7 @@ def create(run, destination, portable=False, include_image=False):
         manifest = Bundle(
             **{k: v for k, v in original.items() if k not in ("artifacts", "repo")},
             generation=generation_type(run.report),
+            reviews=list(references(run)),
             controller=controller(),
             mode="portable" if portable else "lightweight",
             object_format="sha1" if len(base) == 40 else "sha256",

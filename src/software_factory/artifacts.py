@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from datetime import UTC, datetime
@@ -24,6 +25,27 @@ def connect(out: Path):
     return db
 
 
+def review_repairs(report):
+    decisions = {
+        r["attempt"]: r for r in report.get("reviews", []) if not r["standalone"]
+    }
+    for attempt in report.get("attempts", []):
+        if origin := attempt.get("review_repair_of"):
+            review = decisions.get(attempt["number"])
+            outcome = "failed"
+            if attempt["status"] == "passed":
+                if not review or review["status"] != "completed":
+                    outcome = "unresolved"
+                elif review["verdict"] == "passed":
+                    outcome = "passed"
+            yield dict(
+                review_id=origin,
+                attempt=attempt["number"],
+                outcome=outcome,
+                followup_id=review["review_id"] if review else None,
+            )
+
+
 class Run:
     def __init__(self, out: Path, db=None, report=None):
         self.db = db
@@ -37,6 +59,16 @@ class Run:
         if not report:
             self.path.mkdir(mode=0o700, parents=True)
 
+    def enqueue(self, task: bytes, profile: bytes, tests: bytes, **settings):
+        for name, filename, data in (
+            ("task", "task.toml", task),
+            ("verification", "verification.toml", profile),
+            ("tests", "acceptance.py", tests),
+        ):
+            (self.path / filename).write_bytes(data)
+            self.report[name + "_sha256"] = hashlib.sha256(data).hexdigest()
+        self.transition("queued", **settings)
+
     @classmethod
     def load(cls, out, db, run_id):
         row = db.execute("SELECT report FROM tasks WHERE id=?", (run_id,)).fetchone()
@@ -49,6 +81,8 @@ class Run:
             print(json.dumps({"time": now(), "status": status, **details}), file=file)
 
     def save(self):
+        if self.report.get("reviews"):
+            self.report["review_repairs"] = list(review_repairs(self.report))
         if self.db is not None:
             with self.db:
                 self.db.execute(
