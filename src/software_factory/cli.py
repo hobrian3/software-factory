@@ -15,7 +15,7 @@ import typer
 
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
-from .artifacts import Run, connect, now, write
+from .artifacts import Run, connect, error_message, now, write
 from .discovery import discover
 from .evaluation import CASES, experiment, validate
 from .evaluation.benchmark import CONFIGS, compare
@@ -211,7 +211,7 @@ def run(
                 drain(out, db)
             outcome(Run.load(out, db, record.path.name))
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
-        raise typer.BadParameter(str(exc)) from exc
+        raise typer.BadParameter(error_message(exc)) from exc
 
 
 @app.command()
@@ -252,7 +252,7 @@ def inspect(run_id: str, out: Output = DEFAULT):
         try:
             typer.echo(json.dumps(Run.load(out, db, run_id).report, indent=2))
         except ValueError as exc:
-            raise typer.BadParameter(str(exc)) from exc
+            raise typer.BadParameter(error_message(exc)) from exc
 
 
 def read_run(out, run_id):
@@ -280,7 +280,7 @@ def operation(name, *, as_json=False):
         KeyError,
         TypeError,
     ) as exc:
-        message = f"{name} unavailable: {str(exc)[:500]}"
+        message = f"{name} unavailable: {error_message(exc)[:500]}"
         if as_json:
             typer.echo(json.dumps({"status": "unavailable", "error": message}))
         else:
@@ -523,7 +523,7 @@ def resume(
             drain(out, db, run_id, timeout)
             outcome(Run.load(out, db, run_id))
         except ValueError as exc:
-            raise typer.BadParameter(str(exc)) from exc
+            raise typer.BadParameter(error_message(exc)) from exc
 
 
 @app.command()
@@ -561,7 +561,7 @@ def onboard(
             info["commands"] = {name: PRESETS[name] for name in checks}
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise typer.BadParameter(str(exc)) from exc
+        raise typer.BadParameter(error_message(exc)) from exc
 
 
 @app.command()

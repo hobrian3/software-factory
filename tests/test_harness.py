@@ -382,3 +382,55 @@ def test_verify_warns_about_assume_unchanged(repo, example, tmp_path, monkeypatc
     git(repo, "update-index", "--no-assume-unchanged", "processor.py")
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0 and "assume-unchanged" not in result.stderr
+
+
+def test_rejected_profile_is_private(factory, repo, example, tmp_path):
+    from software_factory.harness.config import parse
+
+    secret = "SYNTHETIC_PRIVATE_CANARY"
+    profile = tmp_path / "verification.toml"
+    profile.write_text(
+        (example / "data.toml").read_text() + f'env={{API_TOKEN="{secret}"}}\n'
+    )
+    args = ["--repo", repo, "--verification", profile]
+    outputs = [
+        factory("verify", *args, code=2),
+        factory("verify", *args, "--json", code=2),
+        factory("doctor", *args, code=2),
+        factory("run", "--demo", "--task", example / "task.toml", *args, code=2),
+    ]
+    with pytest.raises(ValueError) as error:
+        parse(profile.read_bytes())
+    outputs.append(str(error.value))
+    profile.write_text(
+        (example / "verification.toml").read_text() + f'\npassword="{secret}"\n'
+    )
+    outputs.append(factory("verify", *args, "--json", code=2))
+    assert "non-sensitive" in json.loads(outputs[1])["error"]
+    assert all(secret not in output for output in outputs)
+    state = tmp_path / "state"
+    assert not any(
+        secret.encode() in p.read_bytes() for p in state.rglob("*") if p.is_file()
+    )
+
+
+def test_worker_validation_error_is_private(tmp_path):
+    from software_factory.artifacts import Run, connect
+    from software_factory.execution.worker import execute
+
+    db = connect(tmp_path)
+    run = Run(tmp_path, db)
+    secret = "OTHER_PRIVATE_CANARY"
+    raw = (
+        WEB / "verification.toml"
+    ).read_bytes() + f'env={{PASSWORD="{secret}"}}\n'.encode()
+    run.enqueue((WEB / "task.toml").read_bytes(), raw, b"", run_timeout_seconds=10)
+    execute(run)
+    db.close()
+    assert secret.encode() not in (tmp_path / "tasks.sqlite3").read_bytes()
+    assert run.report["status"] == "blocked"
+    assert "non-sensitive" in run.report["error"]
+    # The input emulates a historical queued profile. No new evidence may echo it.
+    for path in run.path.glob("*"):
+        if path.name != "verification.toml":
+            assert secret.encode() not in path.read_bytes()

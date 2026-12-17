@@ -47,7 +47,7 @@ def preset_names(data):
 Retention = Literal["never", "on-failure", "always"]
 
 
-class Runtime(Model):
+class Runtime(Model, hide_input_in_errors=True):
     image: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._/@:-]{0,254}$")
     cwd: str = "."
     cpus: float = Field(default=1, gt=0, le=4)
@@ -128,7 +128,7 @@ class Data(Runtime, Command):
     cases: Text
 
 
-class Harness(Model):
+class Harness(Model, hide_input_in_errors=True):
     capabilities: list[Literal["commands", "browser", "data"]] = Field(min_length=1)
     application: Application | None = None
     browser: Browser | None = None
@@ -199,7 +199,7 @@ class Project(Model):
     name: Text
 
 
-class Profile(Model):
+class Profile(Model, hide_input_in_errors=True):
     version: int = Field(ge=1, le=1)
     project: Project | None = None
     harness: Harness

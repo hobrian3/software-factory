@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from ..agents import LIVE_AGENTS, ScriptedAgent
-from ..artifacts import Run, now
+from ..artifacts import Run, error_message, now
 from ..harness.config import parse, pin
 from ..models import Task
 from .runner import checked, deliver
@@ -47,7 +47,7 @@ def execute(run: Run):
         elif isinstance(exc, FileNotFoundError):
             reason = f"Missing executable or input file: {exc.filename}"
         elif isinstance(exc, (RuntimeError, TimeoutError, ValueError)):
-            reason = str(exc)[:1000]
+            reason = error_message(exc)[:1000]
         else:
             reason = type(exc).__name__
         run.finish("blocked", failure_class="operator_required", error=reason)
