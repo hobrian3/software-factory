@@ -85,6 +85,11 @@ def overlay(repo, root, base):
             shutil.copy(src, dest)
         else:
             dest.unlink(missing_ok=True)
+            # git apply removes newly empty directories during replay.
+            for parent in dest.parents:
+                if parent == root or not parent.is_dir() or any(parent.iterdir()):
+                    break
+                parent.rmdir()
     if names:
         git(root, "add", "-A", "-f", "--", *map(bytes.decode, names))
     patch = git(

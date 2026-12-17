@@ -589,3 +589,26 @@ command=["test","-f","hidden/tracked"]
 """)
     assert "passed" in factory("verify", "--repo", repo, "--verification", profile)
     assert not (repo / "hidden/tracked").exists()
+
+
+@pytest.mark.docker
+def test_deleted_last_file_replays(repo, factory, tmp_path):
+    path = repo / "nested/child/last"
+    path.parent.mkdir(parents=True)
+    path.touch()
+    commit(repo)
+    path.unlink()
+    profile = tmp_path / "check.toml"
+    profile.write_text("""version=1
+[harness]
+capabilities=["commands"]
+[[harness.commands]]
+name="removed"
+image="python:3.12-slim"
+command=["test","!","-d","nested"]
+""")
+    result = json.loads(
+        factory("verify", "--repo", repo, "--verification", profile, "--json")
+    )
+    assert json.loads(factory("replay", result["run_id"]))["matches"]
+    assert path.parent.is_dir() and not path.exists()
