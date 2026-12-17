@@ -5,3 +5,15 @@ __pycache__/
 runs/
 .demo/
 examples/events/reports/
+
+# Local release output and private execution artifacts
+/dist/
+/build/
+*.whl
+*.tar
+*.tar.gz
+*.sqlite3*
+.env
+.env.*
+*.pem
+*.key

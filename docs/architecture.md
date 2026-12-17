@@ -1,5 +1,7 @@
 # Architecture
 
+Normal generation requires an explicit live adapter. `--demo` selects numbered fixtures for harness tests. Both adapters implement the same proposal interface. Replay bypasses the generation worker.
+
 The operator controls the task, verification profile and acceptance suite. The agent proposes file replacements. The factory enforces scope, determines success and produces a patch for human review. Project-specific behavior belongs in external tasks and checks.
 
 ## Task contract
@@ -8,7 +10,7 @@ The [task](../examples/events/task.toml) names the objective and acceptance crit
 
 The CLI defaults to `verification.toml` beside the task. For third-party tasks, select your own reviewed profile with `--verification PATH`. The [profile](../examples/events/verification.toml) names the cached image, command argument array and pytest file relative to the profile. The host fixture `execute(data)` sends JSON over stdin. The command must exit zero with a single JSON value across combined stdout and stderr.
 
-Mock proposals are numbered JSON files in `fixtures/` beside the task or the directory selected by `--fixtures PATH`. The uv flag `--offline` controls dependency resolution only. It does not disable live model calls.
+Scripted proposals (`--demo` only) are numbered JSON files in `fixtures/` beside the task or the directory selected by `--fixtures PATH`. The uv flag `--offline` controls dependency resolution only. It does not disable live model calls.
 
 ## Verification
 
@@ -52,7 +54,7 @@ The default state directory is `$XDG_STATE_HOME/software-factory` or `~/.local/s
 
 SQLite is authoritative for status. A Linux file lock serializes workers without holding a database transaction during generation or verification. A new worker marks abandoned running tasks blocked. Report files and SQLite writes are separate, so a crash can leave partial artifacts. Keep state private and manage retention locally.
 
-Submission captures the commit and copies the task, profile and checks. The worker checks their hashes and pins the local image ID. Preserve the original commit and image for resume. Mock fixtures are read on demand so missing proposals can be supplied later.
+Submission captures the commit and copies the task, profile and checks. The worker checks their hashes and pins the local image ID. Preserve the original commit and image for resume. Scripted fixtures are read on demand so missing proposals can be supplied later.
 
 - Invalid proposals, failed checks and attempt timeouts consume the retry budget (`--max-retries`, default 2, range 0–10). Repeating a failed patch or exhausting attempts ends the run.
 - Missing prerequisites, agent process errors and execution deadlines block the run and release the worker. Resume checks the previous patch digest, restores completed changes and returns the last diagnostics to the agent. An unfinished model call may run again.
@@ -62,6 +64,30 @@ Submission captures the commit and copies the task, profile and checks. The work
 
 Each run retains `events.jsonl`, `report.json`, functional `baseline.json` and per-attempt diagnostics under `attempts/NNN/verification.json`. Patches are cumulative from the base commit. Review diagnostics for private data before sharing.
 
-`factory metrics` uses completed runs for success, failure and first-attempt success rates. Blocked frequency counts runs ever blocked, including resumed runs, divided by started runs. Repairs count completed attempts after the first. Duration sums recorded execution seconds across runs and resumes. Failure categories can overlap.
+`factory metrics` groups runs by `live`, `scripted` and `unknown`. Legacy mock runs count as scripted. The separate `replay` group counts matches among completed comparisons, matching passes and unavailable attempts. A matching failure still counts as reproducible. Each generation group uses completed runs for success, failure and first-attempt success rates. Blocked frequency counts runs ever blocked, including resumed runs, divided by started runs. Repairs count completed attempts after the first. Duration sums recorded execution seconds across runs and resumes. Failure categories can overlap.
 
 Token and USD totals include only observed measurements. Check `usage_samples` for coverage. Missing measurements and undefined rates are null. Cached input and reasoning tokens are breakdowns of the totals.
+
+## Replay
+
+Run `factory replay RUN_ID` with the original state directory. Keep the original repository path and reachable base commit, cached image ID, private SQLite database and run directory. The branch may advance. Only replay trusted local state because the archived acceptance file runs on the host.
+
+For a verified patch, `manifest.json` references the saved task, effective profile, acceptance suite, patch and attempt result by SHA-256. SQLite anchors the manifest digest. Replay checks these files and the recorded host versions, verifier source and image identity. It reconstructs the patch in a temporary clone, checks tracked file bytes and modes, then reruns candidate acceptance and supplemental checks. It skips generation, repair and baseline execution. The output identifies the attempt, which can precede a later agent error.
+
+Redirect stdout to a separate file to retain evidence. Exit 0 means a matching pass. Exit 1 means verification failed or results differed, even if a previous failure repeated exactly. Exit 2 means verification was unavailable, including v0.2 records without a manifest. The original execution stays unchanged. Each replay writes a separate JSON record under `replays/` in the selected state directory.
+
+Comparison covers statuses, exit codes, acceptance counts and ordered project check outcomes. Timing and diagnostic text can vary. Image contents are pinned, but host services, clocks and nondeterministic test behavior can still affect outcomes. Digests detect corruption assuming trusted SQLite state. The manifest does not archive Git history or Docker images.
+
+The installed distribution supplies the factory version from `pyproject.toml` through Python package metadata. The report schema and bundle format have separate version numbers. A package upgrade can make previously recorded environments incompatible, including the change from `0.3.0.dev0` to `0.3.0`. Retain the matching installation for replay. Never rewrite recorded version fields to bypass drift checks.
+
+## Execution bundles
+
+`factory bundle create RUN_ID --output run.tar` creates a lightweight archive. Supply `--repo PATH` to verify or replay it against a local repository containing the pinned commit. The exact Docker image must be cached. Add `--portable` at creation to include tracked source at the base revision. Only `--portable --include-image` embeds a Docker save archive. Existing destinations are never replaced.
+
+The v1 USTAR archive contains a checksummed manifest, task, cumulative patch, effective profile and acceptance file. The manifest records generation provenance, the Git format and revision, file digests, candidate fingerprint, runtime versions and original outcomes. History, untracked files, SQLite, raw logs and absolute checkout paths are omitted. Review tracked files, tasks and image layers for secrets before sharing. Filename and credential checks catch common cases only.
+
+`bundle inspect` validates member hashes and prints metadata. `bundle verify` also checks reconstruction when source is available and lists missing dependencies (exit 1). Invalid bundles exit 2. Neither loads images or runs acceptance code. A digest inside an archive detects corruption but cannot authenticate its author. Pin the whole archive with `--sha256` from a trusted producer. Replay requires this before loading a missing embedded image into the selected local Docker daemon. The image stays cached. Never import an image from an untrusted producer.
+
+Bundle replay runs imported pytest code in a restricted container separate from the candidate. The factory supplies the pytest libraries and forwards bounded JSON over standard streams. Each invocation gets a fresh candidate container. The image must provide a compatible `python` interpreter. The host verifier, controller and dependency fingerprints must match. An imported suite can misrepresent its own results, so review the criteria independently.
+
+Limits are 4,096 artifacts, 64 MiB of source and inputs, a 2 MiB manifest, a 512 MiB image archive and 256 candidate calls per suite. Only regular files are supported. Allow additional disk space for Git reconstruction and unpacked Docker layers.

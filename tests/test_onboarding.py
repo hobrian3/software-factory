@@ -46,6 +46,7 @@ def test_check_pinning(factory, repo, example, tmp_path):
     config.write_text('checks=["pytest"]')
     key = factory(
         "run",
+        "--demo",
         "--repo",
         repo,
         "--task",

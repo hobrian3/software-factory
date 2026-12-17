@@ -3,23 +3,30 @@ import json
 import os
 import sqlite3
 import subprocess
+import tarfile
 import tomllib
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Annotated, Literal
+from tempfile import TemporaryDirectory
+from typing import Annotated
+from uuid import uuid4
 
 import typer
 
-from .artifacts import Run, connect
+from .agents import LIVE_AGENTS
+from .artifacts import Run, connect, now, write
 from .discovery import discover
-from .metrics import summarize
+from .execution.worker import drain
+from .metrics import breakdown
 from .models import Task, Verification
+from .replay import bundle, reverify
 from .skills import skills
-from .worker import drain
 from .workspace import git, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
+bundles = typer.Typer(help="Export and validate execution bundles.")
+app.add_typer(bundles, name="bundle")
 DEFAULT = (
     Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / "software-factory"
 )
@@ -66,7 +73,10 @@ def run(
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
     task: Path = typer.Option(..., exists=True, dir_okay=False),
     verification: Path | None = None,
-    agent: Literal["mock", "codex"] = "mock",
+    agent: str | None = None,
+    demo: bool = typer.Option(
+        False, "--demo", help="Testing only. Use numbered fixture proposals."
+    ),
     fixtures: Path | None = None,
     max_retries: int = typer.Option(2, min=0, max=10),
     timeout: int = typer.Option(900, min=1, max=86400),
@@ -81,6 +91,16 @@ def run(
 ):
     """Submit committed HEAD and drain the queue unless --queue-only."""
     try:
+        if demo and agent:
+            raise ValueError("Choose either --demo or a live --agent")
+        if not demo:
+            agent = agent or os.getenv("FACTORY_AGENT")
+            if agent not in LIVE_AGENTS:
+                raise ValueError(
+                    "Configure --agent codex or FACTORY_AGENT=codex. Use --demo for testing."
+                )
+            if fixtures:
+                raise ValueError("--fixtures requires --demo")
         verification = verification or task.parent / "verification.toml"
         definition = Task.load(task)
         policy = verification.read_bytes()
@@ -116,7 +136,8 @@ def run(
                 repo=str(repo),
                 task_id=definition.id,
                 base_commit=base,
-                agent=agent,
+                agent="scripted" if demo else agent,
+                execution_type="scripted" if demo else "live",
                 fixtures=str((fixtures or task.parent / "fixtures").resolve()),
                 max_retries=max_retries,
                 run_timeout_seconds=timeout,
@@ -157,7 +178,8 @@ def metrics(out: Output = DEFAULT):
     """Aggregate observed runs in this queue as JSON."""
     with closing(connect(out)) as db:
         reports = (json.loads(row[0]) for row in db.execute("SELECT report FROM tasks"))
-        typer.echo(json.dumps(summarize(reports), indent=2))
+        replays = (json.loads(p.read_text()) for p in (out / "replays").glob("*.json"))
+        typer.echo(json.dumps(breakdown(reports, replays), indent=2))
 
 
 @app.command()
@@ -168,6 +190,121 @@ def inspect(run_id: str, out: Output = DEFAULT):
             typer.echo(json.dumps(Run.load(out, db, run_id).report, indent=2))
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
+
+
+def read_run(out, run_id):
+    with closing(
+        sqlite3.connect(
+            (out / "tasks.sqlite3").resolve().as_uri() + "?mode=ro", uri=True
+        )
+    ) as db:
+        return Run.load(out, db, run_id)
+
+
+@contextmanager
+def operation(name):
+    try:
+        yield
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        sqlite3.Error,
+        subprocess.SubprocessError,
+        tarfile.TarError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        typer.echo(f"{name} unavailable: {str(exc)[:500]}", err=True)
+        raise typer.Exit(2) from exc
+
+
+@bundles.command("create")
+def create_bundle(
+    run_id: str,
+    out: Output = DEFAULT,
+    output: Path | None = None,
+    portable: bool = False,
+    include_image: bool = False,
+):
+    """Create a read-only archive. Never overwrite an existing destination."""
+    with operation("Bundle"):
+        run = read_run(out, run_id)
+        result = bundle.create(
+            run, output or Path(run.path.name + ".tar"), portable, include_image
+        )
+        typer.echo(json.dumps(result))
+
+
+@bundles.command("inspect")
+def inspect_bundle(path: Path):
+    """Inspect validated metadata without loading images or executing code."""
+    with operation("Bundle"), TemporaryDirectory() as tmp:
+        m, digest = bundle.unpack(path, Path(tmp))
+        typer.echo(json.dumps(dict(sha256=digest, manifest=m.model_dump()), indent=2))
+
+
+@bundles.command("verify")
+def verify_bundle(path: Path, sha256: str | None = None, repo: Path | None = None):
+    """Check integrity and list dependencies without executing imported code."""
+    with operation("Bundle"), TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        m, digest = bundle.unpack(path, folder, sha256)
+        missing = []
+        if m.mode == "lightweight" and repo is None:
+            missing.append("repository containing " + m.base_commit)
+        else:
+            bundle.reconstruct(m, folder, repo)
+        if m.environment != bundle.environment() or m.controller != bundle.controller():
+            missing.append("matching verifier environment")
+        if "image.tar" not in m.artifacts and not bundle.available(m.image_id):
+            missing.append(m.image_id)
+        typer.echo(
+            json.dumps(
+                dict(
+                    sha256=digest,
+                    integrity="verified",
+                    missing=missing,
+                    image_included="image.tar" in m.artifacts,
+                    expected_digest_checked=bool(sha256),
+                )
+            )
+        )
+    if missing:
+        raise typer.Exit(1)
+
+
+@app.command()
+def replay(
+    run_id: Annotated[str | None, typer.Argument()] = None,
+    out: Output = DEFAULT,
+    archive: Annotated[Path | None, typer.Option("--bundle")] = None,
+    repo: Path | None = None,
+    sha256: str | None = None,
+):
+    """Reverify a run or a bundle without invoking any coding agent."""
+    if bool(run_id) == bool(archive) or (not archive and (repo or sha256)):
+        raise typer.BadParameter(
+            "Choose RUN_ID or --bundle PATH [--repo PATH] [--sha256 DIGEST]"
+        )
+    with operation("Replay"):
+        result = {
+            "execution_type": "replay",
+            "finished": now(),
+            "status": "unavailable",
+        }
+        try:
+            if archive:
+                result = bundle.replay_bundle(archive, repo, sha256)
+            else:
+                result = reverify(read_run(out, run_id))
+        finally:
+            directory = out / "replays"
+            directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+            write(directory / (uuid4().hex + ".json"), result)
+    typer.echo(json.dumps(result, indent=2))
+    if not result["matches"] or result["replayed"]["status"] != "passed":
+        raise typer.Exit(1)
 
 
 @app.command()

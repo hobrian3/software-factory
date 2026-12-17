@@ -31,6 +31,7 @@ def test_delivery(repo, tmp_path, example, first, retries, expected):
         app,
         [
             "run",
+            "--demo",
             "--repo",
             str(repo),
             "--task",
@@ -174,6 +175,7 @@ tests="acceptance.py"
     factory("onboard", "--repo", repo, "--write")
     key = factory(
         "run",
+        "--demo",
         "--repo",
         repo,
         "--task",
@@ -192,4 +194,4 @@ tests="acceptance.py"
     assert (
         second["project_checks"][0]["exit_code"] == 0 and report["status"] == "passed"
     )
-    assert json.loads(factory("metrics"))["repair_attempts"] == 1
+    assert json.loads(factory("metrics"))["scripted"]["repair_attempts"] == 1

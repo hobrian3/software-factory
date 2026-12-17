@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from software_factory import runner
-from software_factory.agents import Mock
+from software_factory.agents import ScriptedAgent
+from software_factory.execution import runner
 from software_factory.workspace import git
 
 
@@ -15,7 +15,7 @@ def test_queue_block_resume(factory, tmp_path, example, repo):
     fixtures = tmp_path / "partial"
     fixtures.mkdir()
     shutil.copy(example / "fixtures/1.json", fixtures)
-    common = ["run", "--queue-only", "--repo", repo, "--task"]
+    common = ["run", "--demo", "--queue-only", "--repo", repo, "--task"]
     first = factory(*common, example / "task.toml", "--fixtures", fixtures).split()[1]
     second = factory(*common, example / "count/task.toml").split()[1]
     assert factory("status").count("queued") == 2
@@ -55,7 +55,7 @@ def test_queue_block_resume(factory, tmp_path, example, repo):
 def test_pinned_checks(factory, repo, example, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "image_id", lambda _: "local")
     key = factory(
-        "run", "--repo", repo, "--task", example / "task.toml", "--queue-only"
+        "run", "--demo", "--repo", repo, "--task", example / "task.toml", "--queue-only"
     ).split()[1]
     (tmp_path / "state" / key / "acceptance.py").write_text("raise AssertionError")
     factory("worker")
@@ -71,7 +71,7 @@ def test_transient_timeout(factory, repo, example, monkeypatch):
         "verify",
         lambda *args: {"status": next(outcomes), "output": "ok"},
     )
-    original = Mock.propose
+    original = ScriptedAgent.propose
 
     def simulate(self, request, timeout):
         assert timeout == 5
@@ -80,9 +80,16 @@ def test_transient_timeout(factory, repo, example, monkeypatch):
         assert request.feedback == "Agent timed out"
         return original(self, request, timeout)
 
-    monkeypatch.setattr(Mock, "propose", simulate)
+    monkeypatch.setattr(ScriptedAgent, "propose", simulate)
     key = factory(
-        "run", "--repo", repo, "--task", example / "task.toml", "--agent-timeout", 5
+        "run",
+        "--demo",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--agent-timeout",
+        5,
     ).split()[1]
     report = json.loads(factory("inspect", key))
     assert [a["status"] for a in report["attempts"]] == ["timeout", "passed"]
@@ -91,13 +98,21 @@ def test_transient_timeout(factory, repo, example, monkeypatch):
 def test_worker_deadline(factory, repo, example, monkeypatch):
     monkeypatch.setattr(runner, "image_id", lambda _: time.sleep(10))
     key = factory(
-        "run", "--repo", repo, "--task", example / "task.toml", "--timeout", 1, code=3
+        "run",
+        "--demo",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--timeout",
+        1,
+        code=3,
     ).split()[1]
     assert json.loads(factory("inspect", key))["error"] == "Run deadline exceeded"
 
 
 @pytest.mark.docker
-def test_self_delivery(factory, repo, tmp_path, example):
+def test_scripted_delivery(factory, repo, tmp_path, example):
     project = example.parents[1]
     relative = "src/software_factory/artifacts.py"
     shutil.copytree(
@@ -125,6 +140,7 @@ def test_self_delivery(factory, repo, tmp_path, example):
     (tmp_path / "1.json").write_text(json.dumps(proposal))
     key = factory(
         "run",
+        "--demo",
         "--repo",
         repo,
         "--task",
@@ -146,7 +162,7 @@ def test_single_worker_and_recovery(factory, repo, example, tmp_path):
 
     state = tmp_path / "state"
     key = factory(
-        "run", "--repo", repo, "--task", example / "task.toml", "--queue-only"
+        "run", "--demo", "--repo", repo, "--task", example / "task.toml", "--queue-only"
     ).split()[1]
     with (state / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -199,6 +215,7 @@ command = ["python","-c","import json; print(json.dumps(open('README.md').read()
     )
     key = factory(
         "run",
+        "--demo",
         "--repo",
         repo,
         "--task",

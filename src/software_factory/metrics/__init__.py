@@ -78,3 +78,34 @@ def summarize(reports):
         "usage_samples": samples,
         "agent_calls": calls,
     }
+
+
+def generation_type(report):
+    legacy = {"mock": "scripted", "codex": "live"}
+    return report.get("execution_type") or legacy.get(report.get("agent"), "unknown")
+
+
+def breakdown(reports, replays):
+    groups = {"live": [], "scripted": [], "unknown": []}
+    for report in reports:
+        groups[generation_type(report)].append(report)
+    rows = list(replays)
+    completed = [r for r in rows if "matches" in r]
+    return {
+        **{kind: summarize(group) for kind, group in groups.items()},
+        "replay": {
+            "total_executions": len(rows),
+            "unavailable": len(rows) - len(completed),
+            "matches": sum(r["matches"] for r in completed),
+            "match_rate": sum(r["matches"] for r in completed) / len(completed)
+            if completed
+            else None,
+            "verified_passes": sum(
+                r["matches"] and r["replayed"]["status"] == "passed" for r in completed
+            ),
+            "duration_seconds": sum(r["duration_seconds"] for r in completed)
+            if completed
+            else None,
+            "agent_calls": 0,
+        },
+    }

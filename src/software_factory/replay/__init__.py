@@ -1,0 +1,165 @@
+"""Reverify recorded candidates without entering the worker or agent path."""
+
+import hashlib
+import json
+import os
+import platform
+import subprocess
+from importlib.metadata import version
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .. import models, verification, workspace
+from ..artifacts import Run, now, outcome_fields, write
+from ..models import Verification
+
+
+def environment():
+    return {
+        "platform": platform.system() + "-" + platform.machine(),
+        "python": platform.python_version(),
+        "git": workspace.git(Path("/"), "--version").decode().strip(),
+        "packages": {
+            name: version(name)
+            for name in ("software-factory", "pytest", "pydantic", "pluggy")
+        },
+        "verifier_sha256": hashlib.sha256(
+            Path(verification.__file__).read_bytes()
+            + Path(models.__file__).read_bytes()
+        ).hexdigest(),
+    }
+
+
+def tree_hash(root):
+    # Hash actual checkout bytes, including Git attribute transformations.
+    digest = hashlib.sha256()
+    for name in workspace.git(root, "ls-files", "-z").split(b"\0")[:-1]:
+        path = root / os.fsdecode(name)
+        digest.update(name + b"\0" + str(path.lstat().st_mode).encode() + b"\0")
+        if path.is_symlink():
+            digest.update(os.readlink(os.fsencode(path)) + b"\0")
+        elif path.is_file():
+            with path.open("rb") as file:
+                digest.update(hashlib.file_digest(file, "sha256").digest())
+    return digest.hexdigest()
+
+
+def record(run: Run, root: Path, result: dict):
+    r = run.report
+    attempt = f"attempts/{result['number']:03d}"
+    manifest = {
+        "version": 1,
+        "run_id": r["run_id"],
+        "repo": r["repo"],
+        "base_commit": r["base_commit"],
+        "candidate_sha256": tree_hash(root),
+        "image_id": r["image_id"],
+        "environment": environment(),
+        "artifacts": {
+            "task.toml": r["task_sha256"],
+            "verification.toml": r["verification_sha256"],
+            "acceptance.py": r["tests_sha256"],
+            "change.patch": result["patch_sha256"],
+            f"{attempt}/change.patch": result["patch_sha256"],
+            f"{attempt}/verification.json": hashlib.sha256(
+                (run.path / attempt / "verification.json").read_bytes()
+            ).hexdigest(),
+        },
+        "baseline": r.get("baseline"),
+        "original": outcome_fields(result),
+        "attempt": result["number"],
+    }
+    path = run.path / "manifest.json"
+    write(path, manifest)
+    r["manifest_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_checked(path, expected):
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError as exc:
+        raise ValueError(f"Missing replay artifact: {path.name}") from exc
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f"Replay artifact integrity mismatch: {path.name}")
+    return data
+
+
+def recorded_manifest(run: Run):
+    report = run.report
+    if report["status"] not in ("passed", "failed"):
+        raise ValueError("Replay requires a completed run")
+    if "manifest_sha256" not in report:
+        if report.get("schema_version", 1) < 3:
+            raise ValueError(
+                "Legacy run lacks a replay manifest and environment identifiers"
+            )
+        raise ValueError("No verified candidate available for replay")
+    manifest = json.loads(
+        read_checked(run.path / "manifest.json", report["manifest_sha256"])
+    )
+    if manifest["version"] != 1 or manifest["run_id"] != report["run_id"]:
+        raise ValueError("Unsupported or unrelated replay manifest")
+    for name, digest in manifest["artifacts"].items():
+        read_checked(run.path / name, digest)
+    return manifest
+
+
+def check_environment(manifest):
+    actual = environment()
+    drift = [
+        key
+        for key, value in manifest["environment"].items()
+        if actual.get(key) != value
+    ]
+    if drift:
+        raise ValueError("Environment mismatch: " + ", ".join(drift))
+    image = manifest["image_id"]
+    try:
+        if verification.image_id(image) != image:
+            raise ValueError("Environment mismatch: Docker image ID")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Required Docker image unavailable: {image}") from exc
+
+
+def reverify(run: Run):
+    manifest = recorded_manifest(run)
+    check_environment(manifest)
+    image = manifest["image_id"]
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for name in ("acceptance.py", "verification.toml", "change.patch"):
+            data = read_checked(run.path / name, manifest["artifacts"][name])
+            (folder / name).write_bytes(data)
+        spec = Verification.load(folder / "verification.toml")
+        root = folder / "source"
+        repo = Path(manifest["repo"])
+        base = manifest["base_commit"]
+        try:
+            if not repo.is_dir():
+                raise ValueError(f"Original repository unavailable: {repo}")
+            workspace.snapshot(repo, root, base)
+            workspace.git(root, "apply", "--index", str(folder / "change.patch"))
+        except subprocess.SubprocessError as exc:
+            raise ValueError(f"Cannot reconstruct patch at base commit {base}") from exc
+        if tree_hash(root) != manifest["candidate_sha256"]:
+            raise ValueError("Reconstructed candidate tree mismatch")
+        suite = (folder / "acceptance.py").rename(folder / "test_acceptance.py")
+        result = verification.verify_candidate(root, spec, suite, image)
+
+    return comparison(manifest, run.report["manifest_sha256"], result)
+
+
+def comparison(manifest, digest, result):
+    original = manifest["original"]
+    replayed = outcome_fields(result)
+    return {
+        "run_id": manifest["run_id"],
+        "execution_type": "replay",
+        "attempt": manifest["attempt"],
+        "manifest_sha256": digest,
+        "finished": now(),
+        "original": original,
+        "replayed": replayed,
+        "matches": original == replayed,
+        "duration_seconds": result["duration_seconds"],
+    }
