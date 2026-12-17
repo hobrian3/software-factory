@@ -545,3 +545,47 @@ def test_cleanup_ignores_wrong_owner(repo):
         )
         assert client.poll() is None
     harness.remove_container(name, "software-factory.owner=unrelated")
+
+
+@pytest.mark.parametrize("flag", ["skip-worktree", "assume-unchanged"])
+@pytest.mark.docker
+def test_hidden_edit_cannot_pass(repo, factory, example, flag):
+    from typer.testing import CliRunner
+
+    from software_factory.cli import app
+
+    path = repo / "processor.py"
+    path.write_text(
+        json.loads((example / "fixtures/2.json").read_text())["files"][0]["content"]
+    )
+    commit(repo)
+    git(repo, "update-index", "--" + flag, path.name)
+    path.write_text("broken")
+    index = git(repo, "ls-files", "-v", "-z")
+    args = ["verify", "--repo", str(repo), "--verification", str(example / "data.toml")]
+    result = CliRunner().invoke(app, [*args, "--json"])
+    assert result.exit_code == 1
+    data = json.loads(result.stdout)
+    assert data["status"] == "failed" and flag in data["error"]
+    assert flag in result.stderr and flag in factory(*args, code=1)
+    assert git(repo, "ls-files", "-v", "-z") == index and path.read_text() == "broken"
+
+
+@pytest.mark.docker
+def test_sparse_checkout_absent_paths(repo, factory, tmp_path):
+    (repo / "hidden").mkdir()
+    (repo / "hidden/tracked").touch()
+    commit(repo)
+    git(repo, "sparse-checkout", "set", "visible")
+    assert not (repo / "hidden/tracked").exists()
+    profile = tmp_path / "check.toml"
+    profile.write_text("""version=1
+[harness]
+capabilities=["commands"]
+[[harness.commands]]
+name="tracked"
+image="python:3.12-slim"
+command=["test","-f","hidden/tracked"]
+""")
+    assert "passed" in factory("verify", "--repo", repo, "--verification", profile)
+    assert not (repo / "hidden/tracked").exists()

@@ -587,31 +587,28 @@ def verify(
     out: Output = DEFAULT,
 ):
     """Verify Git working tree edits against committed development checks or external acceptance."""
-    from .harness.local import local
+    from .harness.local import HiddenEdit, local
 
     repo = repo.resolve()
     if out.resolve().is_relative_to(repo):
         raise typer.BadParameter("Keep state outside the repository")
     with operation("Verification", as_json=as_json), closing(connect(out)) as db:
         base = revision(repo)
-        if any(
-            entry[:1].islower()
-            for entry in git(repo, "ls-files", "-v", "-z").split(b"\0")
-        ):
-            typer.echo(
-                "Warning: Git may hide local edits marked assume-unchanged. "
-                "Check lowercase entries in git ls-files -v before relying on this result.",
-                err=True,
+        try:
+            run = local(
+                out,
+                db,
+                repo,
+                base,
+                task,
+                verification or (task.parent / "verification.toml" if task else None),
+                capability,
             )
-        run = local(
-            out,
-            db,
-            repo,
-            base,
-            task,
-            verification or (task.parent / "verification.toml" if task else None),
-            capability,
-        )
+        except HiddenEdit as exc:
+            typer.echo(str(exc), err=True)
+            if as_json:
+                typer.echo(json.dumps({"status": "failed", "error": str(exc)}))
+            raise typer.Exit(1) from exc
         result = run.report["attempts"][0]
         rerun = f"factory replay {run.path.name}"
         if as_json:

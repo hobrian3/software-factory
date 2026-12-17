@@ -1,5 +1,6 @@
 """Capture local edits in a clone without entering the generation queue."""
 
+import filecmp
 import hashlib
 import json
 import shutil
@@ -15,6 +16,41 @@ from ..replay.bundle import safe_name, scan
 from ..workspace import git, prepare_source, safe_file, snapshot
 from . import verify_candidate
 from .config import PRESETS, Harness, inputs, parse, pin, preset_names
+
+
+class HiddenEdit(ValueError):
+    """Git omitted a working-tree change from its diff."""
+
+
+def check_hidden_edits(repo, root, names):
+    sparse = (
+        git(
+            repo, "config", "--bool", "--default", "false", "core.sparseCheckout"
+        ).strip()
+        == b"true"
+    )
+    for entry in git(repo, "ls-files", "-v", "-z").split(b"\0")[:-1]:
+        tag, raw = entry.split(b" ", 1)
+        skipped = tag.upper() == b"S"
+        if raw in names or not (skipped or tag.islower()):
+            continue
+        name = raw.decode()
+        current = repo / name
+        if skipped and sparse and not current.exists() and not current.is_symlink():
+            continue
+        source = safe_file(repo, name)
+        original = safe_file(root, name)
+        if (
+            not source.exists()
+            or not original.exists()
+            or (source.stat().st_mode ^ original.stat().st_mode) & 0o100
+            or not filecmp.cmp(source, original, shallow=False)
+        ):
+            flag = "skip-worktree" if skipped else "assume-unchanged"
+            raise HiddenEdit(
+                f"Git hid a change to {name!r} marked {flag}. "
+                "Inspect git ls-files -v and resolve the flag before verifying."
+            )
 
 
 def overlay(repo, root, base):
@@ -33,6 +69,7 @@ def overlay(repo, root, base):
     names.update(
         git(repo, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")[:-1]
     )
+    check_hidden_edits(repo, root, names)
     for raw in sorted(names):
         name = raw.decode()
         safe_name(name)
