@@ -1,6 +1,8 @@
 import json
 import subprocess
+import sys
 import tarfile
+from pathlib import Path
 
 import pytest
 
@@ -254,7 +256,7 @@ command=["cat","nested/input"]
     for mask in (0o022, 0o077):
         for args in ([key], ["--bundle", path]):
             result = subprocess.run(
-                ["factory", "replay", *args],
+                [str(Path(sys.executable).with_name("factory")), "replay", *args],
                 umask=mask,
                 capture_output=True,
                 text=True,
