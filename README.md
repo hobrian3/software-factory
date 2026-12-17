@@ -10,8 +10,11 @@ Software Factory runs a coding agent against a disposable copy of your repositor
 flowchart TD
     A[Engineering task and committed HEAD] --> B[Isolated workspace]
     B --> C[Coding agent]
-    C --> D[Independent verification]
-    D --> E{Passed?}
+    C --> D[Isolated commands, data or browser scenarios]
+    M[Local edits or saved replay] --> D
+    D --> N[Private evidence and results]
+    N -->|Verify or replay| O[Report without generation]
+    N -->|Delivery| E{Passed?}
     E -->|Yes| R{Review policy}
     R -->|Off, advisory or cleared| F[Patch and report for review]
     R -->|Blocking findings and budget| H
@@ -23,52 +26,76 @@ flowchart TD
     C -->|Blocked| J[Save state and release worker]
     D -->|Blocked| J
     J --> K[Operator resolves blocker and resumes]
-    K --> L[Restore last completed attempt]
+    K --> L[Restore saved candidate]
+    L -->|Verification interrupted| D
     L -->|Verified| R
     L -->|Needs implementation| C
 ```
 
-For functional tasks, the factory first checks that the acceptance suite fails on the original commit. A candidate must pass that same suite and any configured project checks. Blocked tasks release the worker so independent work can continue.
+For functional tasks, the factory first checks that the acceptance suite fails on the original commit. A candidate must pass that same suite and any required project checks. Blocked tasks release the worker so independent work can continue.
+
+## Installation
+
+Use Linux with Python 3.12+, uv, Git and local Docker Engine with cgroup v2. From this checkout, install once with `uv tool install .`. If `factory` is missing from your shell, add the directory printed by `uv tool dir --bin` to your `PATH`.
+
+### Updating the factory
+
+Stop workers and back up the state directory first. Keep the previous wheel and dependency constraints for replay or rollback. From the reviewed new checkout run `uv tool install --force .`, then `factory status`. If you installed shared skills, run `factory skills sync`. Check a known replay before resuming work. [Upgrade and rollback details](docs/architecture.md#upgrade-and-rollback)
 
 ## Quickstart
 
-Use Linux with Python 3.12+, uv, Git and a local Docker Engine with cgroup v2. From the factory checkout, prepare the example once with network access.
+From this checkout, prepare the example once. Only the image download needs network access.
 
 ```sh
-uv sync --locked
 docker pull python:3.12-slim
 sh examples/events/setup.sh
 ```
 
-Run the example offline with a private queue. The scripted demonstration needs no credentials.
+Keep the same shell and state directory for the rest of the walkthrough. The scripted example needs no credentials.
 
 ```sh
-demo_state=$(mktemp -d)
-uv run --offline factory run --repo examples/events/.demo \
-  --task examples/events/task.toml --demo --out "$demo_state"
-uv run --offline factory status --out "$demo_state"
+export FACTORY_HOME=$(mktemp -d)
+target=examples/events/.demo
+factory run --demo --repo "$target" --task examples/events/task.toml
 ```
 
-Expect **passed after 2 attempts**. The first proposal removes duplicates but accepts invalid events. The second fixes validation. Open `change.patch` and `report.json` in the printed run directory to review the changes and both attempts. To repeat the example, reuse `examples/events/.demo` and skip setup.
-
-## Installation
-
-Install the CLI for use across repositories. From the directory containing the factory checkout, run the following commands.
-
-```sh
-uv tool install ./software-factory
-factory --help
-```
-
-If the shell cannot find `factory`, add the directory printed by `uv tool dir --bin` to your `PATH`.
+Expect **passed after 2 attempts**. The first proposal accepts invalid events. Use the printed ID with `factory inspect RUN_ID`, `factory diff RUN_ID` and `factory replay RUN_ID`. Review the patch before applying it yourself. The original example remains defective.
 
 ## Usage
 
+### Onboard a repository
+
+In your project, run `factory onboard --repo .` to preview the detected tooling. Add `--write` to create a missing `.factory/config.toml`. The generated file lists Python presets only. If it contains `checks = []`, select checks or supply a [versioned profile](docs/architecture.md#shared-checks). For presets, run `sh examples/python/build-image.sh` once from the factory checkout. Review and commit the approved configuration. Run `factory doctor --repo .` and `factory verify --repo .` from the project root.
+
+### Verify local edits without AI
+
+To try a trusted external profile against the quickstart example, run these commands from the factory checkout.
+
+```sh
+factory onboard --repo "$target"
+factory verify --repo "$target" --task examples/events/task.toml --json
+```
+
+Expect exit 1 until you correct the example. Verification includes local edits in a disposable copy. For missing prerequisites run `factory doctor --repo "$target" --verification examples/events/verification.toml`.
+
+### Optional browser checks
+
+Build the image once with network access. Run setup only once.
+
+```sh
+docker build -t software-factory-browser:1.56 - < examples/annotations/Dockerfile
+sh examples/annotations/setup.sh
+factory doctor --repo examples/annotations/.demo --verification examples/annotations/verification.toml
+factory run --demo --repo examples/annotations/.demo --task examples/annotations/task.toml --max-retries 1
+```
+
+Compare the two `attempts/NNN/verification.json` files and private `evidence/` directories. The first proposal saves to the wrong record, filters incorrectly, loses the selection on refresh and changes the button color. See [shared checks](docs/architecture.md#shared-checks) for configuration and privacy.
+
 ### Prepare and submit a task
 
-From the target repository root, run `factory onboard --repo .` to inspect dependencies, CI and suggested checks. Add `--write` to create `.factory/config.toml` if absent. Review the presets before enabling them with `--project-checks`.
+Run from the target repository root. For legacy delivery profiles, append the reviewed presets with `--project-checks`.
 
-Start with the [example task](examples/events/task.toml), [verification profile](examples/events/verification.toml) and [acceptance tests](examples/events/acceptance/test_events.py). Keep the profile and tests outside the target. **The acceptance file runs on the host.** Review it before submission and use a trusted, locally cached image.
+Start with the [example task](examples/events/task.toml), [verification profile](examples/events/verification.toml) and [acceptance tests](examples/events/acceptance/test_events.py). Keep the profile and tests outside the target. **Legacy pytest acceptance runs on the host.** Review it before submission and use a trusted, locally cached image.
 
 Choose a coding agent with `--agent codex`, `--agent copilot` or the equivalent `FACTORY_AGENT` setting. For fixture-based tests, use `--demo`. An unconfigured run stops before submission.
 
@@ -86,7 +113,7 @@ Select the reviewer independently. This example requires both providers to be co
 
 ```sh
 factory run --repo . --task ../tasks/task.toml \
-  --agent copilot --review advisory --review-agent codex
+  --verification ../checks/verification.toml --agent copilot --review advisory --review-agent codex
 ```
 
 Use `--review-agent codex` (default) or `--review-agent copilot` with `run`, `review` or `eval review --live`.
@@ -112,20 +139,21 @@ Live evaluation requires `--live` and `--max-calls`. A single reviewer pass over
 | Command | Purpose |
 | --- | --- |
 | `factory status` | List runs newest first. Add `--json` for scripts. |
-| `factory inspect RUN_ID` | Read attempts, deterministic results and recorded reviews without a model call. |
+| `factory inspect RUN_ID` | Print attempts, deterministic results and recorded reviews as JSON without a model call. |
+| `factory diff RUN_ID` | Inspect the saved patch without applying it. Check the run status first. |
 | `factory review RUN_ID [--json]` | Request a fresh live advisory review of a saved verified patch. |
 | `factory replay RUN_ID` | Recheck the saved candidate without an agent and compare results as JSON. See [replay requirements](docs/architecture.md#replay). |
 | `factory metrics` | View live, scripted and replay metrics and compare implementations under `by_agent`. |
 | `factory worker` | Drain queued tasks and exit when idle. |
 | `factory resume RUN_ID` | Continue a blocked run after fixing its prerequisite. |
 
-Both `run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Keep the same `FACTORY_HOME` or `--out` directory across commands. For the quickstart, append `--out "$demo_state"`.
+Both `run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Keep the same `FACTORY_HOME` or `--out` directory across commands.
 
 Only **passed** identifies a verified patch. A **failed** run may retain a partial patch for diagnosis. Only **blocked** runs can resume. See the [recovery walkthrough](examples/events/README.md#blocked-task-walkthrough).
 
 ### Share a verified candidate
 
-Create a [portable bundle](docs/architecture.md#execution-bundles) to replay without the original checkout or database. Add `--include-image` for an offline receiver with matching factory and verifier versions. Send the printed SHA-256 through a trusted channel.
+For a legacy delivery run, create a [portable bundle](docs/architecture.md#execution-bundles) to replay without the original checkout or database. Bundle replay can fail under restrictive file permissions such as `umask 077`. Add `--include-image` for an offline receiver with matching factory and verifier versions. Send the printed SHA-256 through a trusted channel.
 
 ```sh
 factory bundle create RUN_ID --portable --include-image --output run.tar
@@ -138,7 +166,7 @@ factory replay --bundle run.tar --sha256 "$TRUSTED_SHA256"
 
 Review selected source and diagnostics before sharing them with either provider. Live calls may incur charges. Replay never calls a coding agent.
 
-Run `factory skills install`, confirm with `factory skills list`, then open Codex in a project. The installer links the packaged skills into `~/.agents/skills` and preserves conflicting entries. Run `factory skills uninstall` before moving or removing the tool.
+Run `factory skills install`, confirm with `factory skills list`, then open Codex in a project. The installer links the packaged skills into `~/.agents/skills` and preserves conflicting entries. Use `factory skills sync` after upgrades to restore missing links. Keep custom skills in separate directories because editing a link edits the package. Run `factory skills uninstall` before moving or removing the tool.
 
 | Skill | Use it to |
 | --- | --- |
@@ -151,9 +179,11 @@ Run `factory skills install`, confirm with `factory skills list`, then open Code
 
 ## Current limitations
 
-- Execution uses committed Git HEAD. Uncommitted changes are excluded even when onboarding detects them.
+- Generation uses committed Git HEAD. Local verification uses the working tree and a committed development profile or trusted external profile.
 - One worker runs per local state directory. There is no persistent background service.
-- Independent acceptance uses a JSON command interface. Native pytest, unittest, Ruff and custom commands supplement it.
+- Independent acceptance supports JSON commands and Chromium scenarios. Project checks supplement acceptance. New harness profiles support local replay only.
+- Browser replay requires the original source revision, matching harness fingerprint, runtime images and browser settings. Keep the original installation. Visual comparisons depend on the rendering environment.
+- Scripted tests validate orchestration. Live agent effectiveness, review accuracy and cost savings have not been established.
 - Containers have no external network. Prepare dependencies in the image before running. Docker shares the host kernel, so use a trusted local host.
 
 ## Further documentation

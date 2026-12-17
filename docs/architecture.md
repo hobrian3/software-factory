@@ -18,13 +18,24 @@ Functional work requires independent evidence of changed behavior. Before genera
 
 The factory classifies the cumulative Git diff, so listing an unchanged source file cannot disguise a documentation-only edit. Recognized documentation includes Markdown, MDX, reStructuredText, AsciiDoc, plain or `.txt` README, CHANGELOG, CONTRIBUTING and AUTHORS files, and `.txt` files under root `doc/` or `docs/`. Explicit documentation tasks skip the baseline and can change only these files. Every candidate must pass independent checks to qualify for review.
 
-The host runs a standalone pytest suite with plugin discovery and conftest loading disabled. The suite must exercise the container and cannot skip checks. Each call starts a fresh container. Only the operator's assertions decide whether the output is correct.
+For legacy profiles, the host runs a standalone pytest suite with plugin discovery and conftest loading disabled. The suite must exercise the container and cannot skip checks. Each call starts a fresh container. Only the operator's assertions decide whether the output is correct.
 
 Up to 16 supplemental commands may be pinned in the external profile. Each has a 1–300 second timeout. With these checks enabled, candidates cannot replace existing conventional test files, pytest or Ruff configuration, conftest.py or pyproject.toml. New regression tests are allowed. Project results are supplemental because project code can affect its own tooling. Independent behavioral assertions must stay external.
 
+### Shared checks
+
+Use `version = 1` and `[harness]` in a committed `.factory/config.toml` for development or an operator-owned external verification profile for acceptance. Review images, scripts and literal settings before running them. Discovery never executes them. Legacy task profiles and check presets remain supported.
+
+- `factory verify` snapshots tracked edits and nonignored untracked regular files, including staged paths at their working-tree contents. Keep secrets outside the source tree. Review local inputs first. Files larger than 4 MB, sensitive names, symlink edits and changes under `.factory` are rejected. `--capability commands|browser|data` narrows development checks only. Supply an external `--task` or `--verification` for independent checks.
+- [Data and command example](../examples/events/data.toml). Capabilities and commands run in listed order. A data check compares parsed JSON against 1–32 external input/expected pairs within one timeout. Each pair starts a new container. Put schema checks in trusted acceptance or use a project validator as an additional command. A command alone yields development feedback. Use argument arrays such as `["npm","run","test"]`, `["tsc","--noEmit"]` or `["python","-m","pytest"]` with dependencies already present in the image. Set `required = false` for optional commands.
+- Each runtime sets `image`, relative `cwd`, public literal `env`, `cpus` (up to 4), `memory_mb` (64–4096) and `timeout_seconds` (1–300). Use writable paths under /tmp. The application starts once per verification. A command with `service = true` joins its isolated loopback after HTTP readiness. Service checks without Chromium use a local python:3.12-slim probe. All approval inputs live outside the candidate mount.
+- [Browser profile](../examples/annotations/verification.toml) and [synchronous Playwright scenarios](../examples/annotations/scenario.py). Set `width`, `height` and optionally `headless = false` for a virtual Xvfb display. Each test gets a new context at the readiness URL. The browser uses a separate container, origin filtering, blocked service workers and WebSockets, 256 processes and 192 MiB temporary storage. Use service commands for existing project Playwright suites. Trusted scenarios must include behavioral assertions. The syntax check catches empty suites but cannot establish assertion quality.
+- Optional `baseline` points to a manually reviewed PNG. Compare initial renders at fixed viewport, UTC, en-US and reduced motion in the pinned image. Review image changes independently. Replay never updates baselines. Different platforms and fonts may change pixels.
+- Set `retention` and browser `screenshots` or `tracing` to `never`, `on-failure` or `always`. Retention gates saved files, defaults to failure only and does not expire historical records. Tracing defaults off. Logs keep selected error types, counts and HTTP statuses. Disabling screenshots also suppresses visual differences and accessibility text. Traces retain action timing without network bodies, parameters or source. Screenshots and accessibility text can still contain sensitive data. Use synthetic inputs. Account for up to 256 KB combined command output and 12 MB encoded browser results per invocation. The repair loop receives check-level summaries. Media and browser assertions stay private.
+
 ### Project checks
 
-Onboarding reads metadata without running project scripts or installing dependencies. The optional `.factory/config.toml` accepts a list such as `checks = ["pytest", "ruff-check", "ruff-format"]`. The fourth preset is `unittest`. The CLI captures these settings at submission only when given `--project-checks`. The file need not be committed.
+Onboarding reads metadata without running project scripts or installing dependencies. The optional `.factory/config.toml` accepts a list such as `checks = ["pytest", "ruff-check", "ruff-format"]`. The fourth preset is `unittest`. The CLI captures these settings at submission only when given `--project-checks`. This legacy submission path reads the working copy. Local `factory verify` requires committed project configuration.
 
 For standard-library projects, run `sh examples/python/build-image.sh` from the factory checkout and select `image = "software-factory-python:local"` in the external profile. Add custom commands there as separate tables with unique names.
 
@@ -44,7 +55,7 @@ Trust the local operator, Git administrative configuration, factory installation
 - A detached `git clone --no-local` keeps Git metadata independent. Allow disk space for repository history. Edits are limited to regular files without symlink traversal. The agent receives up to 256,000 bytes of source and may replace up to 128,000 bytes per proposal.
 - Codex runs separately in read-only mode with shell execution and hooks disabled. Failure feedback can include up to 4 KiB of diagnostics. Keep secrets out of source, test data, images and shared artifacts.
 - Candidate containers see only the disposable source tree mounted read-only at `/app`, with Git metadata masked. They receive no host credentials, Docker socket or external network. The factory never falls back to host execution.
-- Containers use UID/GID 65534, a read-only root, dropped capabilities, no privilege escalation, one CPU, 512 MiB memory, 64 processes, 32 MiB temporary storage and 64 KiB combined output per invocation. A timeout kills the pytest process group and requests container removal. A daemon outage can prevent cleanup.
+- Legacy containers use UID/GID 65534, a read-only root, dropped capabilities, no privilege escalation, one CPU, 512 MiB memory, 64 processes, 32 MiB temporary storage and 64 KiB combined output per invocation. A timeout kills the pytest process group and requests container removal. A daemon outage can prevent cleanup.
 
 ### Provider boundaries
 
@@ -90,6 +101,10 @@ Use `factory eval run --suite identifiers --tests FILE` for a standalone pytest 
 - `--demo` uses a deliberately failing proposal, a predetermined correction if allowed, and scripted passes for review. Provider names in the plan describe the intended live configurations only.
 - Rates use all tasks in each configuration. Check `hidden_evaluated` for coverage. Repair effectiveness counts repaired tasks that pass delivery and hidden checks. Recorded resumes count as interventions. Blocked runs measure intervention required separately. Execution duration includes review. Use the paired review corpus for precision and recall since generated defects lack independent annotations.
 
+## Upgrade and rollback
+
+Stop workers and copy the private state directory, including SQLite and all run artifacts, before upgrading. Keep the previous wheel and locked environment. Run `uv tool install --force /path/to/new.whl`, `factory skills sync`, `factory status` and a known replay. No SQLite migration is needed. Replay accepts 0.4.0.dev0 records on 0.5.0.dev0 and both development versions on 0.5.0 only with matching dependencies, verifier hashes and environment. Keep the original wheel for runs with a different harness fingerprint. Other mismatches fail closed. To roll back, stop workers, preserve newer state separately, reinstall the old wheel with the previous dependency constraints, restore the matching state backup and synchronize skills with the supported installer.
+
 ## State and recovery
 
 The default state directory is `$XDG_STATE_HOME/software-factory` or `~/.local/state/software-factory`. Override it with `FACTORY_HOME` or `--out PATH`. Keep it outside the target.
@@ -101,22 +116,22 @@ SQLite is authoritative for status. A Linux file lock serializes workers without
 Submission captures the commit and copies the task, profile and checks. The worker checks their hashes and pins the local image ID. Preserve the original commit and image for resume. Scripted fixtures are read on demand so missing proposals can be supplied later.
 
 - Invalid proposals, failed checks and attempt timeouts consume the retry budget (`--max-retries`, default 2, range 0–10). Repeating a failed patch or exhausting attempts ends the run.
-- Missing prerequisites, agent process errors and execution deadlines block the run and release the worker. Resume checks the previous patch digest, restores completed changes and returns the last diagnostics to the agent. An unfinished model call may run again.
-- Resume renews the execution deadline (`--timeout`, default 900 seconds) and preserves the attempt limit. Agent calls default to 300 seconds (`--agent-timeout`). Each suite defaults to 60 seconds (`timeout_seconds` in the profile). Cleanup can extend beyond the deadline.
+- Missing prerequisites, agent process errors and execution deadlines block the run and release the worker. Resume checks the saved patch digest and retries interrupted verification before requesting another proposal. An unfinished model call may run again.
+- Resume renews the execution deadline (`--timeout`, default 900 seconds) and preserves the attempt limit. Agent calls default to 300 seconds (`--agent-timeout`). Legacy suites default to 60 seconds. Shared runtimes default to 30 seconds each (`timeout_seconds`). Cleanup can extend beyond the deadline.
 
 ## Execution records
 
 Each run retains `events.jsonl`, `report.json`, functional `baseline.json` and per-attempt diagnostics under `attempts/NNN/verification.json`. Patches are cumulative from the base commit. Review diagnostics for private data before sharing.
 
-`factory metrics` groups runs by `live`, `scripted` and `unknown`. Legacy mock runs count as scripted. The separate `replay` group counts matches among completed comparisons, matching passes and unavailable attempts. A matching failure still counts as reproducible. Each generation group uses completed runs for success, failure and first-attempt success rates. Blocked frequency counts runs ever blocked, including resumed runs, divided by started runs. Repairs count completed attempts after the first. Duration sums recorded execution seconds across runs and resumes. Failure categories can overlap.
+`factory metrics` groups runs by `live`, `scripted`, `verification` and `unknown`. Legacy mock runs count as scripted. The separate `replay` group counts matches among completed comparisons, matching passes and unavailable attempts. A matching failure still counts as reproducible. Each generation group uses completed runs for success, failure and first-attempt success rates. Blocked frequency counts runs ever blocked, including resumed runs, divided by started runs. Repairs count completed attempts after the first. Duration sums recorded execution seconds across runs and resumes. Failure categories can overlap.
 
 Token and USD totals include only observed measurements. Check `usage_samples` for coverage. Missing measurements and undefined rates are null. Cached input and reasoning tokens are breakdowns of the totals.
 
 ## Replay
 
-Run `factory replay RUN_ID` with the original state directory. Keep the original repository path and reachable base commit, cached image ID, private SQLite database and run directory. The branch may advance. Only replay trusted local state because the archived acceptance file runs on the host.
+Run `factory replay RUN_ID` with the original state directory. Keep the original repository path and reachable base commit, cached image ID, private SQLite database and run directory. The branch may advance. Only replay trusted local state because legacy pytest acceptance runs on the host. Version 1 harness profiles pin every runtime image, harness code, selected capability, browser versions, viewport and input digests. Browser and local verification records stay out of export bundles.
 
-For a verified patch, `manifest.json` references the saved task, effective profile, acceptance suite, patch and attempt result by SHA-256. SQLite anchors the manifest digest. Replay checks these files and the recorded host versions, verifier source and image identity. It reconstructs the patch in a temporary clone, checks tracked file bytes and modes, then reruns candidate acceptance and supplemental checks. It skips generation, repair and baseline execution. The output identifies the attempt, which can precede a later agent error.
+For a verified patch, `manifest.json` references the saved task, effective profile, acceptance suite, patch and attempt result by SHA-256. SQLite anchors the manifest digest. Replay checks these files and the recorded host versions, verifier source and image identity. It reconstructs the patch in a temporary clone, checks tracked file bytes and modes (new runs normalize disposable sources to 0644 or 0755), then reruns candidate acceptance and supplemental checks. It skips generation, repair and baseline execution. The output identifies the attempt, which can precede a later agent error.
 
 Redirect stdout to a separate file to retain evidence. Exit 0 means a matching pass. Exit 1 means verification failed or results differed, even if a previous failure repeated exactly. Exit 2 means verification was unavailable, including v0.2 records without a manifest. The original execution stays unchanged. Each replay writes a separate JSON record under `replays/` in the selected state directory.
 
@@ -133,5 +148,7 @@ The v1 USTAR archive contains a checksummed manifest, task, cumulative patch, ef
 `bundle inspect` validates member hashes and prints metadata. `bundle verify` also checks reconstruction when source is available and lists missing dependencies (exit 1). Invalid bundles exit 2. Neither loads images or runs acceptance code. A digest inside an archive detects corruption but cannot authenticate its author. Pin the whole archive with `--sha256` from a trusted producer. Replay requires this before loading a missing embedded image into the selected local Docker daemon. The image stays cached. Never import an image from an untrusted producer.
 
 Bundle replay runs imported pytest code in a restricted container separate from the candidate. The factory supplies the pytest libraries and forwards bounded JSON over standard streams. Each invocation gets a fresh candidate container. The image must provide a compatible `python` interpreter. The host verifier, controller and dependency fingerprints must match. An imported suite can misrepresent its own results, so review the criteria independently.
+
+Bundle replay can exit 2 with “Invalid sandbox response or incompatible Python image” under `umask 077`. The temporary controller files can be unreadable by the container user. Keep original run state for local replay. Do not relax permissions on private evidence.
 
 Limits are 4,096 artifacts, 64 MiB of source and inputs, a 2 MiB manifest, a 512 MiB image archive and 256 candidate calls per suite. Only regular files are supported. Allow additional disk space for Git reconstruction and unpacked Docker layers.

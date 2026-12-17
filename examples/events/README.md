@@ -5,7 +5,7 @@ Run the [one-time setup](../../README.md#quickstart) from the factory root. The 
 ## Deduplication and recovery
 
 ```sh
-uv run --offline factory run --demo --repo examples/events/.demo \
+factory run --demo --repo examples/events/.demo \
   --task examples/events/task.toml --verification examples/events/verification.toml
 ```
 
@@ -22,7 +22,7 @@ For an authorized live exercise, use a fresh `--out` directory and replace `--de
 ## Adding a file
 
 ```sh
-uv run --offline factory run --demo --repo examples/events/.demo \
+factory run --demo --repo examples/events/.demo \
   --task examples/events/count/task.toml --verification examples/events/count/verification.toml
 ```
 
@@ -36,14 +36,14 @@ Run from the project root in a fresh shell after setup. Supplying only the first
 export FACTORY_HOME="$(mktemp -d)"
 mkdir "$FACTORY_HOME/partial"
 cp examples/events/fixtures/1.json "$FACTORY_HOME/partial/"
-uv run --offline factory run --demo --repo examples/events/.demo --task examples/events/task.toml --fixtures "$FACTORY_HOME/partial" --queue-only
-uv run --offline factory run --demo --repo examples/events/.demo --task examples/events/count/task.toml --queue-only
-uv run --offline factory worker
-uv run --offline factory status
-id=$(uv run --offline factory status | awk '$2=="blocked" {print $1}')
-uv run --offline factory inspect "$id"
+factory run --demo --repo examples/events/.demo --task examples/events/task.toml --fixtures "$FACTORY_HOME/partial" --queue-only
+factory run --demo --repo examples/events/.demo --task examples/events/count/task.toml --queue-only
+factory worker
+factory status
+id=$(factory status | awk '$2=="blocked" {print $1}')
+factory inspect "$id"
 cp examples/events/fixtures/2.json "$FACTORY_HOME/partial/"
-uv run --offline factory resume "$id"
+factory resume "$id"
 git -C examples/events/.demo apply --check "$FACTORY_HOME/$id/change.patch"
 ```
 
