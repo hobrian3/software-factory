@@ -89,7 +89,7 @@ def deliver(
                     for c in baseline["project_checks"]
                     if c["name"] in ("browser", "data")
                 ]
-                if any(c["exit_code"] in (124, 125, 126, 127) for c in acceptance):
+                if any(c["exit_code"] == 124 for c in acceptance):
                     raise RuntimeError(
                         "Check baseline runtime dependencies and timeout limits"
                     )

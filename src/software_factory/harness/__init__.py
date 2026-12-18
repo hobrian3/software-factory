@@ -325,6 +325,8 @@ def verify(root, spec, inputs, folder):
                     code, raw = execute(
                         root, job, job.command, service if job.service else None
                     )
+                    if job.required and verification.startup_failed(code, raw):
+                        raise RuntimeError("Docker could not start command " + job.name)
                     add(job.name, code, start, job.required)
                     files[job.name + ".log"] = diagnostics(raw)
             if capability == "data":
@@ -342,6 +344,8 @@ def verify(root, spec, inputs, folder):
                         data.command,
                         data=json.dumps(case["input"]).encode(),
                     )
+                    if verification.startup_failed(code, raw):
+                        raise RuntimeError("Docker could not start data check")
                     try:
                         if code or json.dumps(
                             json.loads(raw), sort_keys=True

@@ -617,3 +617,73 @@ command=["test","!","-d","nested"]
     )
     assert json.loads(factory("replay", result["run_id"]))["matches"]
     assert path.parent.is_dir() and not path.exists()
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("capability", ["data", "commands"])
+def test_missing_command_blocks_and_resumes(
+    factory, repo, example, tmp_path, monkeypatch, capability
+):
+    from software_factory.agents import ScriptedAgent
+
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    shutil.copy(example / "fixtures/2.json", fixtures / "1.json")
+    profile = tmp_path / "profile.toml"
+    profile.write_text(
+        (example / "data.toml")
+        .read_text()
+        .replace("required = false", "required = true")
+    )
+    shutil.copy(example / "cases.json", tmp_path)
+    execute = harness.execute
+
+    def unavailable(root, runtime, argv, *args, **kwargs):
+        if (
+            isinstance(runtime, Job) == (capability == "commands")
+            and (root / "processor.py").read_bytes()
+            != (repo / "processor.py").read_bytes()
+        ):
+            argv = ["missing-fixture-executable"]
+        return execute(root, runtime, argv, *args, **kwargs)
+
+    monkeypatch.setattr(harness, "execute", unavailable)
+    key = factory(
+        "run",
+        "--demo",
+        "--task",
+        example / "task.toml",
+        "--repo",
+        repo,
+        "--fixtures",
+        fixtures,
+        "--verification",
+        profile,
+        "--max-retries",
+        0,
+        code=3,
+    ).split()[1]
+    blocked = json.loads(factory("inspect", key))
+    assert blocked["attempts"] == [] and blocked["patch_sha256"]
+    monkeypatch.setattr(ScriptedAgent, "propose", lambda *_: pytest.fail())
+    monkeypatch.setattr(harness, "execute", execute)
+    factory("resume", key)
+    result = json.loads(factory("inspect", key))
+    assert result["status"] == "passed" and len(result["agent_calls"]) == 1
+    assert result["patch_sha256"] == blocked["patch_sha256"]
+
+
+@pytest.mark.docker
+def test_job_errors_are_not_startup_failures(repo, tmp_path):
+    commands = [
+        dict(name=str(i), image="python:3.12-slim", command=["python", "-c", code])
+        for i, code in enumerate(
+            ["exit(1)", "exit(125)", "exit(127)", "print('a'*300000)"]
+        )
+    ]
+    spec = Profile(
+        version=1, harness=dict(capabilities=["commands"], commands=commands)
+    ).harness
+    result = harness.verify(repo, spec, tmp_path, tmp_path)
+    assert result["status"] == "failed"
+    assert [x["exit_code"] for x in result["project_checks"]] == [1, 125, 127, 125]
