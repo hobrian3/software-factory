@@ -1,6 +1,6 @@
 # Operator reference
 
-[Quickstart](../README.md#run-the-demo) · [Architecture](architecture.md) · [Run commands](#run-commands) · [Evaluations](#evaluations) · [Upgrades](#upgrades-and-rollback)
+[First change](getting-started.md) · [Troubleshooting](#troubleshooting) · [Architecture](architecture.md) · [Run commands](#run-commands) · [Evaluations](#evaluations) · [Upgrades](#upgrades-and-rollback)
 
 Run project commands from the target repository and `examples/` scripts from the Software Factory checkout. If your shell can't find `factory` after installation, add the directory printed by `uv tool dir --bin` to `PATH`.
 
@@ -11,10 +11,25 @@ Run project commands from the target repository and `examples/` scripts from the
 | Setup | What to prepare |
 | --- | --- |
 | Python presets | Select `pytest`, `unittest`, `ruff-check`, or `ruff-format`. Run `sh examples/python/build-image.sh` once. The image tag is `software-factory-python:local`. |
-| Versioned profile | Set `version = 1` and define `[harness]`. Start from the [data and command profile](#check-configuration) or [browser profile](#browser-checks). |
+| Versioned profile | Set `version = 1` and define `[harness]`. Start from the [data and command profile](../examples/events/data.toml) or [browser profile](../examples/annotations/verification.toml). |
 | Legacy delivery | Use the [external profile](../examples/events/verification.toml). Add `--project-checks` to include reviewed presets from the working copy at submission. |
 
 Commit approved project settings for local verification. Pull or build trusted images with dependencies ahead of time. Verification never pulls missing images.
+
+### Readiness
+
+Run `factory doctor --repo .` after committing reviewed settings, or include
+`--verification PATH` to check an external profile. The v0.6.1 JSON preserves
+`head`, `image` or `images`, and optional `browser` details. Read these new fields
+before starting verification.
+
+- `environment_ready` means a committed Git root and supported Docker engine were detected. `docker` is `ready`, `unavailable` or `unsupported`.
+- `configuration` identifies a valid `committed` or `external` profile. Other results are `unchecked`, `missing`, `uncommitted` and `invalid` (including empty checks). `capabilities` lists the configured checks when parsing succeeds.
+- `verification_ready` also requires available images and a successful browser probe if applicable. `issues` explains blockers. Doctor does not execute project tests, evaluate every local edit or guarantee installed application dependencies.
+
+Exit 0 means ready. Exit 2 means prerequisites or settings need attention. Older
+versions could exit 0 with only a Git revision when the profile was missing.
+Use `docker info` for an environment-only check.
 
 ## Local verification
 
@@ -24,9 +39,10 @@ Commit approved project settings for local verification. Pull or build trusted i
 - Hidden edits cause exit 1. Check `git ls-files -v` for lowercase or `S` entries. Absent sparse-checkout paths keep their committed contents.
 - `--capability commands|browser|data` narrows development checks. For independent checks, supply a trusted external `--task` or `--verification`.
 
-In the demo shell, these commands check the original example. Expect `verify` to exit 1 until you fix the checkout.
+From the Factory checkout in the demo shell, these commands check the original example. Expect `verify` to exit 1 until you fix the checkout.
 
 ```sh
+target=examples/events/.demo
 factory doctor --repo "$target" --verification examples/events/verification.toml
 factory verify --repo "$target" --task examples/events/task.toml --json
 ```
@@ -59,7 +75,7 @@ timeout_seconds = 120
 
 ## Browser checks
 
-Build the image with network access and run setup once.
+Use the [annotation profile](../examples/annotations/verification.toml). From the Factory checkout, cache `python:3.12-slim`, build the browser image with network access and run setup once.
 
 ```sh
 docker build -t software-factory-browser:1.56 - < examples/annotations/Dockerfile
@@ -93,7 +109,7 @@ factory run --repo . --task ../tasks/task.toml \
 
 This example needs both providers. Review policy defaults to `off`. Select `advisory` or `enforced` to enable it. The reviewer defaults to Codex. Use `--review-agent copilot` with `run`, `review`, or `eval review --live` to switch. Choose models separately with `--agent-model` and `--review-model`.
 
-**Enabling review with `--demo` still requests a live reviewer.** For scripted review, also pass `--review-fixtures DIR` with numbered `1.json`, `2.json` responses in the review schema. Scripted proposals come from `fixtures/` beside the task or `--fixtures PATH`. The uv option `--offline` only affects dependency resolution.
+**Enabling review with `--demo` still requests a live reviewer.** For scripted review, also pass `--review-fixtures DIR` with numbered `1.json`, `2.json` responses in the review schema. Scripted proposals come from `fixtures/` beside the task or `--fixtures PATH`. The uv option `--offline` does not disable live providers. Update discovery also honors `UV_OFFLINE=1`.
 
 ### Standalone review
 
@@ -140,7 +156,7 @@ Keep state outside the target. The default is `$XDG_STATE_HOME/software-factory`
 | `factory inspect RUN_ID` | Read recorded checks and reviews without calling a model. |
 | `factory diff RUN_ID` | Show the saved patch without applying it. Check status first. |
 | `factory review RUN_ID` | Request a new live advisory review of a verified patch. Delivery status stays unchanged. |
-| `factory replay RUN_ID` | Recheck the saved candidate without a model. See [replay requirements](architecture.md#replay). |
+| `factory replay RUN_ID` | Recheck the saved candidate and retained regression checks without a model. See [replay requirements](architecture.md#replay). |
 | `factory metrics` | Compare live, scripted, local verification, and replay outcomes. Check `by_agent` and `usage_samples` before comparing costs. |
 | `factory worker` | Drain the queue and exit. Worker success alone says nothing about a particular task. |
 | `factory resume RUN_ID` | Continue a blocked task after restoring prerequisites. |
@@ -149,6 +165,8 @@ Keep state outside the target. The default is `$XDG_STATE_HOME/software-factory`
 
 | Command | Exit codes |
 | --- | --- |
+| `doctor` | 0 ready, 2 unavailable or missing configuration |
+| `verify` | 0 passed, 1 failed or hidden edits, 2 unavailable |
 | `run` or `resume` | 0 passed or queued, 1 failed, 2 invalid input, 3 blocked |
 | `review` | 0 passed, 1 other verdict, 2 error |
 | `replay` | 0 matching pass, 1 failed or different result, 2 unavailable |
@@ -203,6 +221,40 @@ Experiments keep separate queues and `evaluation.json` under `FACTORY_HOME/evalu
 
 ## Offline installation
 
+### Published v0.6.0 installer
+
+The [published release](https://github.com/hobrian3/software-factory/releases/tag/v0.6.0)
+includes a wheel, source distribution and **Apple Silicon** offline archive.
+Download the [Mac archive](https://github.com/hobrian3/software-factory/releases/download/v0.6.0/software-factory-0.6.0-offline-macos-arm64.tar.gz)
+and [SHA256SUMS](https://github.com/hobrian3/software-factory/releases/download/v0.6.0/SHA256SUMS)
+to one directory before disconnecting. With native CPython 3.12 and uv installed,
+run the following in that directory.
+
+```sh
+archive=software-factory-0.6.0-offline-macos-arm64.tar.gz
+grep -F "  $archive" SHA256SUMS | shasum -a 256 -c -
+tar -xzf "$archive"
+cd software-factory-offline
+./install.sh
+export PATH="$(uv tool dir --bin):$PATH"
+factory --help
+factory skills install
+```
+
+Stop if the checksum fails. The [v0.6.0 script](https://github.com/hobrian3/software-factory/blob/48abf4e7dcf05e162466304119c3b6b1c67611c3/scripts/offline/install.sh)
+supports a plain installation. It does not implement the new installer flags or
+the update command. To use the standard wheel with an approved package index,
+install from the downloaded wheel or run this connected command.
+
+```sh
+uv tool install https://github.com/hobrian3/software-factory/releases/download/v0.6.0/software_factory-0.6.0-py3-none-any.whl
+```
+
+### v0.6.1 release targets
+
+These are the targets of the development workflow. Native verification is
+required before publication. The v0.6.0 release does not include a Linux archive.
+
 For a user-level installation, preinstall uv (tested with 0.13.3) and native
 CPython 3.12. No package index, existing cache or administrator access is needed.
 
@@ -235,6 +287,8 @@ synchronizes missing packaged skill links and preserves custom entries.
 Check `factory skills list` for conflicts. Keep the archive for recovery.
 
 ## Updates
+
+These commands start with v0.6.1. There is no automatic download or installation.
 
 Update management operates on the current user's uv tool installation. The original
 installation method does not determine connectivity. No update path resolves packages
@@ -276,6 +330,21 @@ Provide a matching asset for each supported platform. Use trusted HTTPS endpoint
 and your organization's approved proxy and CA configuration. The client does not
 provide mirror login or a certificate bypass. Checksums detect corruption, but an
 attacker controlling both the archive and checksum file could replace both.
+
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| `factory` missing or wrong version | Run `uv tool list`, `command -v factory` and `uv tool dir --bin`. Add that bin directory to PATH and open a fresh shell. Check for an active virtual environment shadowing it. |
+| Package download blocked | Use your approved uv index and proxy settings for a standard install. Ask for a trusted mirror of the platform archive and SHA256SUMS if no index is reachable. An internal Python index and an update metadata endpoint serve different purposes. |
+| TLS validation fails | Check the machine clock, approved proxy, certificate chain and corporate CA installation for the failing client. Keep verification enabled. Transfer verified assets offline if access is prohibited. |
+| `environment_ready` is false | Run from the Git root with a committed HEAD. Run `docker info` and confirm local daemon permissions, Linux containers and cgroup v2. |
+| Missing image or Python module | Check `docker image ls`. Prepare images from the Factory checkout or load approved archives. Install project libraries into the check image. Host installations cannot supply them. |
+| Missing or invalid profile | Run `factory onboard --repo .`. Review [project settings](#project-setup), commit them or supply a trusted profile with `--verification`. Resolve relative paths from the profile directory. |
+| Empty checks or unsupported capability | `checks = []` selects nothing. Choose a reviewed preset that discovers tests or configure `commands`, `data` or `browser` with matching settings. JavaScript discovery alone does not configure npm execution. |
+| Local edits rejected | Commit reviewed changes under `.factory/`. Check `git status --short` and `git ls-files -v`. Remove sensitive, oversized or symlink edits from the candidate. Keep private state outside the repository. |
+| Run blocked | Inspect the saved report. Restore the missing prerequisite or supply authorized evidence, then follow [recovery](#retries-and-blockers). Never resubmit an uncertain provider dispatch blindly. |
+| Upgrade failed | Stop active commands and use the same account, interpreter and tool paths. Follow [rollback](#upgrades-and-rollback). Retain the old state backup and runtime images. |
 
 ## Upgrades and rollback
 

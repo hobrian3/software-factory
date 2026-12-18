@@ -37,6 +37,7 @@ stable wheel in a separate directory and set `previous` to its absolute path.
 
 ```sh
 uv run --locked --no-dev python scripts/offline.py "$tag" linux-amd64
+uv run --offline --no-dev python scripts/release.py "$tag" dist --offline
 (cd dist && sha256sum -c SHA256SUMS)
 docker run --rm --network none --user 1000:1000 -e HOME=/tmp \
   -v "$PWD/dist:/dist:ro" -v "$previous:/old:ro" \
@@ -45,6 +46,8 @@ docker run --rm --network none --user 1000:1000 -e HOME=/tmp \
   python:3.12-slim python -I /verify.py /dist /old
 sh scripts/verify_upgrade.sh "$previous"
 ```
+
+The native audit checks the three local distribution digests, archive paths, executable installer, exact audited wheel, compatible wheel tags, locked runtime graph and license files. Only after both jobs pass does the collection job combine the two native archives with the original distributions and recheck all four hashes.
 
 The Apple Silicon job uses `macos-arm64` and runs the same installer tests under
 a network-denying macOS sandbox. Both jobs exercise an empty cache, failure

@@ -103,7 +103,7 @@ Each run keeps events, a report, and per-attempt diagnostics. Functional runs al
 
 Keep the original repository path and reachable commit, saved state, matching verifier and dependencies, and cached images. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
 
-Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
+For a delivery with independent review probes, replay also runs the retained checks bound to the recorded attempt. It verifies each linked manifest digest, records the comparison in `review_checks` and includes the result in `matches`. Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
 ## Execution bundles
 
