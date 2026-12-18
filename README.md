@@ -73,4 +73,4 @@ Check `factory status`. Only **passed** identifies a verified patch. Inspect a f
 - [Architecture](docs/architecture.md) covers verification, optional review, isolation, and replay.
 - [Operator reference](docs/reference.md) covers setup, browser checks, commands, evaluations, and upgrades.
 
-[Examples and recovery](examples/events/README.md) · [Changelog](CHANGELOG.md) · [Roadmap](docs/roadmap.md) · [Contributing](AGENTS.md) · [Apache-2.0](LICENSE)
+[Examples and recovery](examples/events/README.md) · [Changelog](CHANGELOG.md) · [Contributing](AGENTS.md) · [Apache-2.0](LICENSE)
