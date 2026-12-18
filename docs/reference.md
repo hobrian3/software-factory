@@ -27,7 +27,9 @@ before starting verification.
 - `configuration` identifies a valid `committed` or `external` profile. Other results are `unchecked`, `missing`, `uncommitted` and `invalid` (including empty checks). `capabilities` lists the configured checks when parsing succeeds.
 - `verification_ready` also requires available images and a successful browser probe if applicable. `issues` explains blockers. Doctor does not execute project tests, evaluate every local edit or guarantee installed application dependencies.
 
-Exit 0 means ready. Exit 2 means prerequisites or settings need attention. Older
+The `scope` field reminds you to run `factory verify` to exercise application imports. The [invoice example](../examples/invoices/README.md) demonstrates a ready image with a missing dependency.
+
+Exit 0 means prerequisites are ready. Exit 2 means prerequisites or settings need attention. Older
 versions could exit 0 with only a Git revision when the profile was missing.
 Use `docker info` for an environment-only check.
 
@@ -46,6 +48,8 @@ target=examples/events/.demo
 factory doctor --repo "$target" --verification examples/events/verification.toml
 factory verify --repo "$target" --task examples/events/task.toml --json
 ```
+
+For a failed local pytest check, the terminal may show a repository test name, assertion location and counts. These hints are derived from bounded output and checked against the candidate. They cannot establish the cause or change the outcome. Parameterized tests, custom output, complex source layouts and private external checks may have no location. See [diagnose a failure](getting-started.md#4-break-the-boundary-and-fix-it).
 
 ## Task inputs
 
@@ -148,7 +152,18 @@ Editing a link changes the package. Keep custom skills separate. Run `factory sk
 
 ## Run commands
 
-Keep state outside the target. The default is `$XDG_STATE_HOME/software-factory` or `~/.local/state/software-factory`. Use the same `FACTORY_HOME` or `--out PATH` across commands.
+Keep state outside the target. The default is `$XDG_STATE_HOME/software-factory` or `~/.local/state/software-factory`. Use the same `FACTORY_HOME` or `--out PATH` across commands. The command option overrides the environment for one invocation. It selects a private directory for SQLite, run evidence and replay records. It does not select the target or redirect stdout.
+
+From the Factory checkout, try a separate state directory without changing your shell defaults.
+
+```sh
+sh examples/events/setup.sh
+state="$(mktemp -d)"
+factory run --demo --repo examples/events/.demo --task examples/events/task.toml --out "$state"
+factory status --out "$state"
+```
+
+Use the printed ID with `factory inspect RUN_ID --out "$state"` and `factory replay RUN_ID --out "$state"`. Keep that directory private and available.
 
 | Command | Effect |
 | --- | --- |
@@ -218,6 +233,47 @@ A review finding must match the annotated file, line, category, mechanism, and c
 In the implementation benchmark, A/B use one-shot Codex/Copilot. C/D add repair. E/F add same-provider enforced review. G/H use cross-provider review. Check `hidden_evaluated` for coverage. The default pilot allows up to 14 implementation calls and 8 reviews. The full regression matrix requires up to 242 calls across batches.
 
 Experiments keep separate queues and `evaluation.json` under `FACTORY_HOME/evaluations/ID`. Missing usage and undefined rates are `null`.
+
+## Offline verification
+
+The [offline CLI archive](#offline-installation) supplies Python wheels. Verification needs Docker and the check images. The following Linux smoke test needs no model or credentials. Live Codex or Copilot use separately requires provider access and authentication.
+
+**Connected preparation.** Use a trusted checkout and a machine matching the destination architecture. From the Factory root, prepare the demo, Python preset and [invoice](../examples/invoices/README.md) images. Use a new transfer directory.
+
+```sh
+docker pull python:3.12-slim
+sh examples/python/build-image.sh
+sh examples/invoices/build-image.sh
+transfer="$(mktemp -d)"
+docker image save -o "$transfer/check-images.tar" python:3.12-slim software-factory-python:local invoices-check:local
+(cd "$transfer" && sha256sum check-images.tar >check-images.tar.sha256)
+echo "$transfer"
+```
+
+Transfer both files and the reviewed checkout through approved channels. Authenticate the checksum separately. Include any additional images named by your profile. Browser checks also need the [browser image](#browser-checks).
+
+**Disconnected machine.** Install the CLI separately. From the transfer directory run the following with the local Linux Docker daemon ready. Loading restores the saved tags, so check for conflicts first. Stop if verification fails.
+
+```sh
+sha256sum -c check-images.tar.sha256 && docker image load -i check-images.tar
+```
+
+Then from the transferred Factory root run the smoke test below. It uses a new target and private state. Git needs a configured commit identity.
+
+```sh
+export FACTORY_OFFLINE=1
+lab="$(mktemp -d)"
+export FACTORY_HOME="$lab/history"
+cp -R examples/invoices "$lab/target"
+cd "$lab/target"
+git init -q
+git add .
+git commit -m "Invoice checks"
+factory doctor --repo .
+factory verify --repo .
+```
+
+Expect `verification_ready` to be true and `development passed`. A missing image requires another trusted transfer. A missing import requires rebuilding the application image before transfer. Factory disables networking in the check container. `FACTORY_OFFLINE` suppresses update requests. It does not configure the host network.
 
 ## Offline installation
 

@@ -32,7 +32,7 @@ Verify functional changes independently. Keep run evidence in private state.
 
 ## Development checks
 
-After [setup](README.md#run-the-demo), build the [browser image](docs/reference.md#browser-checks) and run `sh examples/python/build-image.sh`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. Without Docker, run `uv run pytest -m 'not docker'` and report missing coverage. No model login is required.
+After [setup](README.md#run-the-demo), build the [browser image](docs/reference.md#browser-checks) and run `sh examples/python/build-image.sh`, `sh examples/invoices/build-image.sh`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. Without Docker, run `uv run pytest -m 'not docker'` and report missing coverage. No model login is required.
 
 For self-development, use a stable installation and a separate committed snapshot. For a harness regression, run `uv run --offline pytest -q tests/test_queue.py::test_scripted_delivery`. Scripted demonstrations never count as autonomous self-development.
 

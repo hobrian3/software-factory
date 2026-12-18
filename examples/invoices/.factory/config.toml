@@ -1,0 +1,8 @@
+version = 1
+[harness]
+capabilities = ["commands"]
+
+[[harness.commands]]
+name = "pytest"
+image = "invoices-check:local"
+command = ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]

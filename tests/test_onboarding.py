@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -163,7 +164,11 @@ def test_first_project(tmp_path, factory):
     assert ready["images"]["pytest"].startswith("sha256:")
     assert "development passed" in factory("verify", *args)
     shipping.write_text("def fee(total):\n    return 0 if total > 50 else 5\n")
-    assert "development failed" in factory("verify", *args, code=1)
+    failure = factory("verify", *args, code=1)
+    assert "development failed" in failure
+    hint = "test_shipping.py::test_threshold at test_shipping.py:5 — assertion failed (values hidden) · 1 failed, 0 passed"
+    assert hint in failure
+    assert hint in (Path(__file__).parents[1] / "docs/getting-started.md").read_text()
     shipping.write_text("def fee(total):\n    return 5 if total < 50 else 0\n")
     result = json.loads(factory("verify", *args, "--json"))
     assert result["status"] == "passed"
@@ -212,3 +217,63 @@ command = ["python", "-B", "-c", "import json, sys; from shipping import fee; pr
     args = ["--repo", repo, "--verification", profile]
     assert json.loads(factory("doctor", *args))["configuration"] == "external"
     assert "independent passed" in factory("verify", *args)
+
+
+@pytest.mark.docker
+def test_billing_diagnosis(factory, repo, tmp_path):
+    import re
+
+    module = repo / "billing.py"
+    baseline = "def invoice(quantity):\n    return quantity * (90 if quantity >= 10 else 100)\n"
+    module.write_text(baseline)
+    (repo / "test_billing.py").write_text(
+        """from billing import invoice
+
+
+def test_regular_price():
+    assert invoice(9) == 900
+
+
+def test_bulk_discount():
+    assert invoice(10) == 900
+"""
+    )
+    factory("onboard", "--repo", repo, "--write")
+    commit(repo, "Billing")
+    out = tmp_path / "private runs"
+    args = ["verify", "--repo", repo, "--out", out]
+    assert "development passed" in factory(*args)
+    module.write_text(baseline.replace(">=", ">"))
+    failure = factory(*args, code=1)
+    assert failure.count("pytest failed (exit 1)") == 1
+    assert "test_billing.py::test_bulk_discount at test_billing.py:9" in failure
+    assert "assertion failed (values hidden) · 1 failed, 1 passed" in failure
+    assert "1000 == 900" not in failure
+    key = re.search(r"factory inspect ([a-f0-9]{32})", failure)[1]
+    assert f"factory replay {key} --out '{out}'" in failure
+    report = factory("inspect", key, "--out", out)
+    assert "test_bulk_discount" not in report
+    assert json.loads(report)["attempts"][0]["feedback"] == "pytest failed (exit 1)"
+    assert "> 10" in factory("diff", key, "--out", out)
+    module.write_text(baseline)
+    assert "development passed" in factory(*args)
+    replay = json.loads(factory("replay", key, "--out", out, code=1))
+    assert replay["matches"] and replay["replayed"]["status"] == "failed"
+
+
+@pytest.mark.docker
+def test_src_layout_dependencies(factory, tmp_path, example):
+    import shutil
+
+    repo = shutil.copytree(example.parent / "invoices", tmp_path / "invoices")
+    git(repo, "init")
+    commit(repo, "Locked image")
+    args = ["--repo", repo]
+    assert json.loads(factory("doctor", *args))["verification_ready"]
+    assert "development passed" in factory("verify", *args)
+    config = repo / ".factory/config.toml"
+    config.write_text('checks = ["pytest"]\n')
+    commit(repo, "Omit humanize")
+    ready = json.loads(factory("doctor", *args))
+    assert ready["verification_ready"] and "application dependencies" in ready["scope"]
+    assert "Import failure" in factory("verify", *args, code=1)

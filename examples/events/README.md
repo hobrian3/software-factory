@@ -1,6 +1,6 @@
 # Event processor examples
 
-Run the [one-time setup](../../README.md#run-the-demo) from the factory root. The target is a committed copy of `repo/`. The acceptance files and scripted proposals stay outside it.
+Run the [reusable setup](../../README.md#run-the-demo) from the factory root. The target is a committed copy of `repo/`. The acceptance files and scripted proposals stay outside it.
 
 ## Deduplication and recovery
 
@@ -17,7 +17,7 @@ The first fixture accepts blank IDs and invalid payloads. The second validates e
 
 The [held-out regression](acceptance/holdout.py) verifies that `A` and `a` both survive duplicate delivery. It stays outside the six visible checks. Run `uv run --offline pytest -q tests/evaluation/test_review.py::test_authorized_real_repair` from the Factory checkout to exercise the [production authorization pathway](../../tests/evaluation/test_review.py) with scripted providers and Docker. The test records a focused failing check, binds it to the P1 finding with explicit authorization, verifies the repaired candidate, repeats review and replays the retained check. See [repair authorization](../../docs/reference.md#authorize-a-review-repair).
 
-For an authorized live exercise, use a fresh `--out` directory and replace `--demo` with `--agent codex --review enforced --max-retries 1`. Inspect the final digest and review history. A repair triggers fresh verification and review. If the first candidate passes, `factory review RUN_ID --json` requests another paid review. `factory replay RUN_ID` reruns the recorded checks and any retained independent regression checks for that attempt. It calls no model.
+For an authorized live exercise, use a [fresh private state directory with `--out PATH`](../../docs/reference.md#run-commands) and replace `--demo` with `--agent codex --review enforced --max-retries 1`. Inspect the final digest and review history. A repair triggers fresh verification and review. If the first candidate passes, `factory review RUN_ID --json` requests another paid review. `factory replay RUN_ID` reruns the recorded checks and any retained independent regression checks for that attempt. It calls no model.
 
 ## Adding a file
 

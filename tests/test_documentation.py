@@ -83,3 +83,56 @@ def test_documented_example_files():
         for path in re.findall(r"(?<![\w/])examples/[\w./-]+", guide.read_text()):
             if "/.demo" not in path:
                 assert (ROOT / path.rstrip(".")).exists(), (guide, path)
+
+
+def test_reusable_demo(tmp_path):
+    import shutil
+    import subprocess
+
+    for name in ("events", "annotations"):
+        base = ROOT / "examples" / name
+        sample = tmp_path / name
+        shutil.copytree(base / "repo", sample / "repo")
+        setup = sample / "setup.sh"
+        shutil.copy(base / "setup.sh", setup)
+        subprocess.run(["sh", setup], check=True)
+        subprocess.run(["sh", setup], check=True)
+        demo = sample / ".demo"
+        edit = demo / "untracked"
+        edit.write_text("local work")
+        assert subprocess.run(["sh", setup]).returncode == 1
+        assert edit.read_text() == "local work"
+        demo.rename(sample / "original")
+        demo.symlink_to("original")
+        assert subprocess.run(["sh", setup]).returncode == 1
+
+
+def test_install_choices_and_offline_transfer():
+    readme = (ROOT / "README.md").read_text()
+    for choice in (
+        "v0.6.0 wheel",
+        "v0.6.0 offline CLI",
+        "v0.6.1 checkout",
+        "v0.6.1 offline candidates",
+    ):
+        assert choice in readme
+    reference = (ROOT / "docs/reference.md").read_text()
+    procedure = reference.split("## Offline verification")[1].split(
+        "## Offline installation"
+    )[0]
+    steps = [
+        "sh examples/python/build-image.sh",
+        "sh examples/invoices/build-image.sh",
+        "docker image save",
+        "sha256sum check-images.tar >",
+        "sha256sum -c check-images.tar.sha256 && docker image load",
+        "factory doctor --repo .",
+        "factory verify --repo .",
+    ]
+    positions = [procedure.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert (
+        "python:3.12-slim software-factory-python:local invoices-check:local"
+        in procedure
+    )
+    assert 'factory status --out "$state"' in reference

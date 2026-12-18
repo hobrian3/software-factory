@@ -15,9 +15,9 @@ docker pull python:3.12-slim
 sh examples/python/build-image.sh
 ```
 
-The build uses Factory's lockfile to install pytest, Ruff and their dependencies in `software-factory-python:local`. The shipping example uses only the Python standard library. Your project's host virtual environment is invisible to the container. For extra libraries, prepare a reviewed image with the locked project dependencies and reference it in a [versioned profile](../examples/events/data.toml). Never mount credentials or run an untrusted setup script on the host.
+The build uses Factory's lockfile to install pytest, Ruff and their dependencies in `software-factory-python:local`. The shipping example uses only the Python standard library. Your project's host virtual environment is invisible to the container. For extra libraries, follow the [src-layout invoice project](../examples/invoices/README.md) to build a locked image and select it in a versioned profile. Never mount credentials or run an untrusted setup script on the host.
 
-On a disconnected machine, use the [offline installer](reference.md#offline-installation) and load prebuilt, trusted images using `docker load -i images.tar` instead of pulling or building. Check that the expected tags exist with `docker image ls`.
+On a disconnected machine, use the [offline installer](reference.md#offline-installation) and [transfer the verification images](reference.md#offline-verification) before running the checks.
 
 ## 2. Start with a committed repository
 
@@ -90,7 +90,35 @@ PY
 factory verify --repo .
 ```
 
-Expect exit 1 and `development failed`. The second assertion expected zero but received five. Restore the rule with a different implementation so there is a meaningful diff to inspect.
+Factory exits 1. Here is the terminal output from a run of this example. Your ID and state directory will differ.
+
+```text
+pytest failed (exit 1)
+  test_shipping.py::test_threshold at test_shipping.py:5 — assertion failed (values hidden) · 1 failed, 0 passed
+factory inspect 84162d2538454be6a54cc63a635b5b72
+development failed · /tmp/tmp.uVCC1xhN3O/state/84162d2538454be6a54cc63a635b5b72 · factory replay 84162d2538454be6a54cc63a635b5b72
+```
+
+Use the ID from your own output in place of `FAILED_ID`. Inspect the recorded status, compare the candidate against HEAD and read the numbered local test while your files still match the run.
+
+```sh
+factory inspect FAILED_ID
+factory diff FAILED_ID
+nl -ba test_shipping.py
+factory replay FAILED_ID
+```
+
+Line 5 checks `assert fee(50) == 0`. The diff changed `>=` to `>`, so exactly 50 now costs five. The terminal hint hides assertion values. The saved report retains check status. If no location can be validated, use the named check, saved diff and project tests to narrow the failure.
+
+Replay reconstructs the saved candidate and reports `"matches": true` with exit 1 for this reproduced failure. Keep the original repository, state, Python **patch** version, matching Git, verifier, dependencies and cached image IDs. A real run with a different interpreter stopped with exit 2 and the following message.
+
+```text
+Replay unavailable: Environment mismatch: python. Python expected 3.12.15, detected 3.12.3. Use the original interpreter.
+```
+
+Use the original tool environment for replay. Run a fresh verification if it is unavailable. Never change the recorded manifest. [Replay details](architecture.md#replay)
+
+Restore the rule with a different implementation so there is a meaningful diff to inspect.
 
 ```sh
 cat > shipping.py <<'PY'

@@ -20,15 +20,14 @@ flowchart LR
 
 For the walkthrough and demo, use Linux, Git, Python 3.12+, uv and a local Linux Docker Engine with cgroup v2. Verification needs the project dependencies **inside the check image**. Only live model calls require provider credentials.
 
-From a reviewed Software Factory checkout, install this revision in your user account.
+| Choose | Platform and prerequisites | Installation |
+| --- | --- | --- |
+| Published v0.6.0 wheel | Python 3.12+, uv and an approved package index | [Release wheel](docs/reference.md#published-v060-installer) |
+| Published v0.6.0 offline CLI | Native Apple Silicon, CPython 3.12 and uv | [Verified Mac archive](docs/reference.md#published-v060-installer) |
+| Reviewed v0.6.1 checkout | Python 3.12+ and uv, Linux for this walkthrough | [Install this revision](docs/getting-started.md#1-install-and-prepare-the-check-image) |
+| v0.6.1 offline candidates | Linux x86_64 or Apple Silicon, native CPython 3.12 and uv | [Pre-release targets](docs/reference.md#v061-release-targets) |
 
-```sh
-uv tool install .
-export PATH="$(uv tool dir --bin):$PATH"
-factory --help
-```
-
-For a [published wheel or offline archive](docs/reference.md#offline-installation), use [GitHub Releases](https://github.com/hobrian3/software-factory/releases). The published v0.6.0 offline installer supports native Apple Silicon and CPython 3.12. Download and verify the archive, extract it and run `./install.sh`. It needs uv and Python already installed. Docker images are separate. The v0.6.1 instructions describe this development branch.
+For disconnected verification, [prepare and transfer Docker images](docs/reference.md#offline-verification) separately. The [invoice project](examples/invoices/README.md) shows how to include application dependencies.
 
 ## Use your own repository
 
@@ -45,7 +44,7 @@ Look for `verification_ready` in the first result and `development passed` in th
 
 ## Run the demo
 
-From the **Factory checkout** in a fresh shell, [review the trusted host tests](examples/events/acceptance/test_events.py). Prepare the image and create the example repository once.
+From the **Factory checkout** in a fresh shell, [review the trusted host tests](examples/events/acceptance/test_events.py). Prepare the image and create the example repository. Rerunning setup reuses an unchanged copy. If setup detects local work, move that directory aside before retrying.
 
 ```sh
 docker pull python:3.12-slim
@@ -55,7 +54,7 @@ factory run --demo --repo examples/events/.demo --task examples/events/task.toml
 factory status
 ```
 
-Expect a pass after two scripted attempts. The first patch mishandles invalid events. The second fixes them. Substitute the printed ID in `factory inspect RUN_ID`, `factory diff RUN_ID` and `factory replay RUN_ID`. The example repository stays unchanged. Keep this shell for those commands, then unset `FACTORY_HOME` to return to normal state.
+Expect a pass after two scripted attempts. The first patch mishandles invalid events. The second fixes them. Substitute the printed ID in `factory inspect RUN_ID`, `factory diff RUN_ID` and `factory replay RUN_ID`. Replay requires the recorded Python patch version, matching verifier and dependencies, original Git history and cached images. See [replay requirements](docs/architecture.md#replay). The example repository stays unchanged. Keep this shell for those commands, then unset `FACTORY_HOME` to return to normal state.
 
 ## Choose a workflow
 

@@ -101,7 +101,7 @@ Each run keeps events, a report, and per-attempt diagnostics. Functional runs al
 
 `factory replay RUN_ID` reconstructs the saved candidate and repeats its checks. It skips generation, repair, the baseline, and model review. A repeated failure can be reproducible and still return a failing exit code.
 
-Keep the original repository path and reachable commit, saved state, matching verifier and dependencies, and cached images. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
+Keep the original repository path and reachable commit, saved state, matching Python patch version, platform, Git, verifier and dependencies, and cached image IDs. Versioned profiles also pin the harness source fingerprint. A change to that fingerprint requires the original Factory build for that replay. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
 
 For a delivery with independent review probes, replay also runs the retained checks bound to the recorded attempt. It verifies each linked manifest digest, records the comparison in `review_checks` and includes the result in `matches`. Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
