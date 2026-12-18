@@ -266,24 +266,31 @@ def verify(root, spec, inputs, folder):
         if app := spec.application:
             service, proc = stack.enter_context(process(root, app, app.start))
 
-            def check_service():
-                if proc.poll() is not None:
-                    if proc.returncode < 0:
-                        raise RuntimeError("Docker application client interrupted")
-                    if proc.returncode in (125, 126, 127):
-                        raise RuntimeError(
-                            "Cannot start application container. Check the image and command"
-                        )
-                    raise ApplicationFailure(
-                        "Application exited before verification finished"
-                    )
-
+            service_started = False
             logs = bytearray()
 
             def drain():
                 while chunk := proc.stdout.read1(8192):
                     logs.extend(chunk)
                     del logs[:-65536]
+
+            def check_service():
+                code = proc.poll()
+                if code is None:
+                    return
+                if code < 0:
+                    raise RuntimeError("Docker application client interrupted")
+                if not service_started:
+                    # A short-lived app can exit between polls. Drain Docker's
+                    # diagnostics before interpreting its ambiguous exit code.
+                    reader.join(timeout=1)
+                    if reader.is_alive() or verification.docker_failed(code, logs):
+                        raise RuntimeError(
+                            "Cannot start application container. Check the image and command"
+                        )
+                raise ApplicationFailure(
+                    "Application exited before verification finished"
+                )
 
             reader = Thread(target=drain, daemon=True)
             reader.start()
@@ -298,6 +305,7 @@ def verify(root, spec, inputs, folder):
                     ).stdout.strip()
                     == b"true"
                 ):
+                    service_started = True
                     break
                 time.sleep(0.1)
             else:

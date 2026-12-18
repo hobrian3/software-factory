@@ -745,3 +745,59 @@ def test_local_git_normalization(repo, example, factory, edit):
         file.stat().st_mode,
         git(repo, "ls-files", "--stage"),
     )
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("code", [125, 126, 127, None])
+def test_application_exit_classification(repo, tmp_path, code):
+    spec = Profile.load(WEB / "verification.toml").harness
+    spec.browser.baseline = None
+    shutil.copy(WEB / "scenario.py", tmp_path / "acceptance.py")
+    spec.application.start = (
+        ["python", "-c", f"raise SystemExit({code})"]
+        if code
+        else ["missing-fixture-executable"]
+    )
+    if code is None:
+        with pytest.raises(RuntimeError, match="Cannot start application"):
+            harness.verify_candidate(
+                repo, spec, tmp_path / "acceptance.py", tmp_path, spec.image
+            )
+    else:
+        result = harness.verify_candidate(
+            repo, spec, tmp_path / "acceptance.py", tmp_path, spec.image
+        )
+        assert result["status"] == "failed"
+        assert result["project_checks"][0]["name"] == "application"
+
+
+@pytest.mark.docker
+def test_running_application_output_is_not_a_docker_diagnostic(repo, tmp_path):
+    # The readiness connection proves Docker started this process.
+    spec = Profile(
+        version=1,
+        harness=dict(
+            capabilities=["commands"],
+            application=dict(
+                image="python:3.12-slim",
+                start=[
+                    "python",
+                    "-c",
+                    "import socket; s=socket.create_server(('127.0.0.1',8000)); "
+                    "s.accept(); print('docker: application error'); raise SystemExit(127)",
+                ],
+                ready_url="http://127.0.0.1:8000",
+                timeout_seconds=2,
+            ),
+            commands=[
+                dict(
+                    name="probe",
+                    image="python:3.12-slim",
+                    command=["true"],
+                    service=True,
+                )
+            ],
+        ),
+    ).harness
+    with pytest.raises(harness.ApplicationFailure, match="Application exited"):
+        harness.verify(repo, spec, tmp_path, tmp_path)
