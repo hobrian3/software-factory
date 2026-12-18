@@ -2,7 +2,7 @@
 
 Each minor release delivers a named engineering capability. Use patch versions for compatible fixes. Never infer publication dates or create historical tags from package metadata alone.
 
-1. Freeze scope. Set `[project].version` in `pyproject.toml`, run `uv lock`, and update the changelog, roadmap and affected guides. Copy the [notes template](template.md) to `.github/releases/vX.Y.Z.md`. Match the changelog heading exactly.
+1. Freeze scope. Set `[project].version` in `pyproject.toml`, run `uv lock`, and update the changelog and affected guides. Copy the [notes template](template.md) to `.github/releases/vX.Y.Z.md`. Match the changelog heading exactly.
 2. From a clean release checkout, run the checks below. Review archive members, credentials, dependency changes and installation from the resulting wheel. Preserve the original installation if replay needs it.
 3. With authorization, submit the reviewed changes for CI. Require green **Factory CI** on the pull request and on the exact merged main commit. Record its SHA. Never tag uncommitted work or move an existing tag.
 4. After tag approval, use the commands below with the verified main SHA. **Prepare release** calls the same verification job, checks the tag and package metadata, builds both distributions and uploads the checked files as a workflow artifact. It has read-only repository permissions.

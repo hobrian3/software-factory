@@ -1,8 +1,8 @@
 # Software Factory
 
-Software Factory is a local CLI that checks changes proposed by Codex or GitHub Copilot. It works in a disposable checkout and saves a Git patch and a report for you to review.
+Software Factory is a local CLI for verifying local edits, reviewing Git changes, and checking patches proposed by Codex or GitHub Copilot. For delivery tasks, it works in a disposable checkout and saves a Git patch and a report for you to review.
 
-For a functional change, the same acceptance suite must fail on the original commit and pass with the patch. If a proposal fails, the factory sends diagnostics back to the agent for repair.
+For a functional delivery, the same acceptance suite must fail on the original commit and pass with the patch. When a proposal fails a behavioral check, the factory can send diagnostics back to the agent for repair within the retry budget.
 
 Your working tree stays untouched until you apply the patch. The factory never pushes, merges, or deploys.
 
@@ -67,6 +67,8 @@ factory run --repo . --task ../tasks/task.toml \
 ```
 
 Check `factory status`. Only **passed** identifies a verified patch. Inspect a failure or [resume a blocked run](examples/events/README.md#blocked-task-walkthrough).
+
+From the Git root, review local edits with `factory review --working-tree --json` or committed changes with `factory review --base main --head HEAD --json`. This calls a live reviewer by default. It leaves verification and repair to separate steps. See [review options and repair authorization](docs/reference.md#review-options).
 
 ## Documentation
 

@@ -3,6 +3,10 @@ from typing import Protocol
 from ..models import Proposal, Request
 
 
+class ProviderUnavailable(RuntimeError):
+    """A required input was missing before generation could start."""
+
+
 class Agent(Protocol):
     version: str
 

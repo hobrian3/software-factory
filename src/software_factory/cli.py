@@ -19,7 +19,10 @@ from .artifacts import Run, connect, now, write
 from .discovery import discover
 from .evaluation import CASES, experiment, validate
 from .evaluation.benchmark import CONFIGS, compare
-from .execution.review import evaluate
+from .execution.git_review import prepare_git
+from .execution.repair import authorize
+from .execution.review import evaluate, review_once
+from .execution.review_policy import latest_decision
 from .execution.worker import drain
 from .harness.config import (
     PRESETS,
@@ -62,12 +65,27 @@ def factory():
     """Generate and independently verify a local Git patch."""
 
 
-def show_review(entry):
+def show_review(entry, decision=None):
     typer.echo(
         f"AI review ({entry['mode']}, {entry['execution_type']}): {entry['verdict'] or entry.get('error')}"
     )
     if entry.get("summary"):
         typer.echo(entry["summary"])
+    decision = decision or entry.get("decision")
+    if decision:
+        typer.echo(
+            f"Policy {decision['policy']}: {decision['reason']} | blocked={decision['blocked']} | repair eligible={decision['repair_eligible']}"
+        )
+        for item in decision["findings"]:
+            typer.echo(
+                f"  [{item['priority']} {item['confirmation']} {item['resolution']}] {item['file']}:{item['line']} {item['description']} — {item['recommendation']}"
+            )
+            if item["impact"]:
+                typer.echo(f"    Impact: {item['impact']}")
+            typer.echo(
+                f"    Evidence: {item['evidence']}\n    Finding: {item['finding_id']}"
+            )
+        return
     for item in entry["findings"]:
         typer.echo(
             f"  [{item['severity']}] {item['file']}:{item['line']} {item['description']} — {item['recommendation']}"
@@ -86,7 +104,11 @@ def outcome(run: Run):
         )
         for entry in run.report.get("reviews", []):
             if entry["attempt"] == last["number"]:
-                show_review(entry)
+                show_review(entry, latest_decision(run.report, entry))
+    if budget := run.report.get("repair_budget"):
+        typer.echo(
+            f"Review repairs: {budget['used']} used, {budget['remaining']} remaining"
+        )
     if "error" in run.report:
         typer.echo(run.report["error"], err=True)
     if state == "blocked":
@@ -120,6 +142,20 @@ def revision(repo: Path) -> str:
     return git(repo, "rev-parse", "HEAD").decode().strip()
 
 
+ReviewRepair = Annotated[
+    list[str] | None,
+    typer.Option(
+        help="Authorize P1 repair for FINDING_ID=VERIFY_RUN_ID. Attest check relevance. Repeatable, enforced only."
+    ),
+]
+RepairLimit = Annotated[
+    int | None,
+    typer.Option(
+        min=1, max=10, help="Review repair ceiling (default 2), within --max-retries."
+    ),
+]
+
+
 @app.command()
 def run(
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
@@ -128,6 +164,8 @@ def run(
     agent: str | None = None,
     agent_model: str | None = None,
     review: Literal["off", "advisory", "enforced"] = "off",
+    review_repair: ReviewRepair = None,
+    max_review_repairs: RepairLimit = None,
     review_agent: str | None = None,
     review_model: str | None = None,
     review_fixtures: Path | None = None,
@@ -148,6 +186,10 @@ def run(
 ):
     """Submit committed HEAD and drain the queue unless --queue-only."""
     try:
+        if max_review_repairs and not review_repair:
+            raise ValueError("--max-review-repairs requires --review-repair")
+        if review_repair and review != "enforced":
+            raise ValueError("--review-repair requires --review enforced")
         if review == "off" and (
             review_agent is not None or review_model or review_fixtures
         ):
@@ -188,7 +230,14 @@ def run(
             )
         base = revision(repo)
         with closing(connect(out)) as db:
+            repairs = (
+                authorize(out, db, base, review_repair, max_review_repairs)
+                if review_repair
+                else None
+            )
             record = Run(out, db)
+            if repairs:
+                record.report["repair_policy"] = repairs
             record.enqueue(
                 task.read_bytes(),
                 policy,
@@ -262,12 +311,16 @@ def inspect(run_id: str, out: Output = DEFAULT):
             raise typer.BadParameter(error_message(exc)) from exc
 
 
-def read_run(out, run_id):
-    with closing(
+def read_state(out):
+    return closing(
         sqlite3.connect(
             (out / "tasks.sqlite3").resolve().as_uri() + "?mode=ro", uri=True
         )
-    ) as db:
+    )
+
+
+def read_run(out, run_id):
+    with read_state(out) as db:
         return Run.load(out, db, run_id)
 
 
@@ -384,43 +437,92 @@ def evaluate_review(
 
 @app.command()
 def review(
-    run_id: str,
+    run_id: Annotated[str | None, typer.Argument()] = None,
     out: Output = DEFAULT,
     as_json: Annotated[bool, typer.Option("--json")] = False,
+    base: Annotated[
+        str | None,
+        typer.Option(help="Compare from the merge base of this ref and --head."),
+    ] = None,
+    head: Annotated[
+        str | None,
+        typer.Option(help="Review this commit or ref, ignoring local edits."),
+    ] = None,
+    working_tree: Annotated[
+        bool,
+        typer.Option(
+            "--working-tree",
+            help="Review local edits against HEAD, including eligible untracked files.",
+        ),
+    ] = False,
+    demo: Annotated[
+        bool,
+        typer.Option(
+            "--demo", help="Use --review-fixtures DIR for offline Git review."
+        ),
+    ] = False,
     review_agent: str | None = None,
     review_model: str | None = None,
     review_fixtures: Path | None = None,
 ):
-    """Request a fresh advisory review of a verified saved candidate. Defaults to live Codex."""
-    with (
-        operation("Review"),
-        closing(connect(out)) as db,
-        (out / "worker.lock").open("a") as lock,
-    ):
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("Worker busy") from exc
-        run = Run.load(out, db, run_id)
-        if review_fixtures and (
-            review_agent is not None
-            or review_model
-            or run.report["agent"] not in ("scripted", "mock")
+    """Fresh advisory review of RUN_ID or a Git change from the repository root. Defaults to live Codex. No checks or repair."""
+    with operation("Review", as_json=as_json):
+        refs = base is not None or head is not None
+        if sum((run_id is not None, working_tree, refs)) != 1 or (
+            refs and not (base and head)
         ):
-            raise ValueError("Review fixtures are only for demonstration runs")
-        entry = evaluate(
-            run,
+            raise ValueError(
+                "Choose exactly one of RUN_ID, --base REF --head REF or --working-tree"
+            )
+        if review_fixtures and (review_agent is not None or review_model is not None):
+            raise ValueError("Scripted review cannot select a live reviewer or model")
+        options = dict(
             mode="advisory",
             model=review_model,
             provider=reviewer_name(review_agent),
             fixtures=review_fixtures,
-            standalone=True,
         )
+        if run_id is None:
+            if demo != bool(review_fixtures):
+                raise ValueError(
+                    "Scripted Git review requires both --demo and --review-fixtures DIR"
+                )
+            repo = Path.cwd()
+            if out.resolve().is_relative_to(repo):
+                raise ValueError("Keep state outside the repository")
+            revision(repo)
+            scope, request, error = prepare_git(repo, base, head)
+            out.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if (out / "reviews").is_symlink():
+                raise ValueError("Invalid review state directory")
+            entry = review_once(out, request, error, scope, **options)
+        else:
+            if demo:
+                raise ValueError(
+                    "Saved reviews inherit demo eligibility from the run. Omit --demo"
+                )
+            with closing(connect(out)) as db, (out / "worker.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise ValueError("Worker busy") from exc
+                run = Run.load(out, db, run_id)
+                if review_fixtures and run.report["agent"] not in ("scripted", "mock"):
+                    raise ValueError("Review fixtures are only for demonstration runs")
+                entry = evaluate(run, standalone=True, **options)
     if as_json:
         typer.echo(json.dumps(entry, indent=2))
     else:
-        typer.echo("Deterministic verification: passed")
+        typer.echo(f"{entry['scope']} {entry['patch_sha256']} ({entry['policy']})")
+        if refs:
+            typer.echo(
+                f"Base {entry['base_commit']} Head {entry['head_commit']} Merge base {entry['merge_base']}"
+            )
+        typer.echo(f"Deterministic verification: {entry['verification_status']}")
         show_review(entry)
+        typer.echo(
+            f"Complete: {entry['complete']}  Next: {entry['recommended_action']}"
+        )
     if entry["status"] != "completed":
         raise typer.Exit(2)
     if entry["verdict"] != "passed":
@@ -508,7 +610,8 @@ def replay(
             if archive:
                 result = bundle.replay_bundle(archive, repo, sha256)
             else:
-                result = reverify(read_run(out, run_id))
+                with read_state(out) as db:
+                    result = reverify(Run.load(out, db, run_id))
         finally:
             directory = out / "replays"
             directory.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -523,11 +626,35 @@ def resume(
     run_id: str,
     out: Output = DEFAULT,
     timeout: int | None = typer.Option(None, min=1, max=86400),
+    review_repair: ReviewRepair = None,
+    max_review_repairs: RepairLimit = None,
+    review_evidence: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Link FINDING_ID=VERIFY_RUN_ID to a blocked review. Repeatable. Stays blocked."
+        ),
+    ] = None,
 ):
-    """Resume a blocked run from its last completed attempt."""
+    """Resume a blocked run or attach independent evidence without restarting it."""
     with closing(connect(out)) as db:
         try:
-            drain(out, db, run_id, timeout)
+            if max_review_repairs and not review_repair:
+                raise ValueError("--max-review-repairs requires --review-repair")
+            if review_repair and review_evidence:
+                raise ValueError(
+                    "Choose evidence attachment or explicit repair authorization"
+                )
+            if review_evidence and timeout is not None:
+                raise ValueError("Evidence attachment does not restart the worker")
+            drain(
+                out,
+                db,
+                run_id,
+                timeout,
+                review_evidence,
+                review_repair,
+                max_review_repairs,
+            )
             outcome(Run.load(out, db, run_id))
         except ValueError as exc:
             raise typer.BadParameter(error_message(exc)) from exc

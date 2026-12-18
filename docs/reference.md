@@ -95,6 +95,29 @@ This example needs both providers. Review policy defaults to `off`. Select `advi
 
 **Enabling review with `--demo` still requests a live reviewer.** For scripted review, also pass `--review-fixtures DIR` with numbered `1.json`, `2.json` responses in the review schema. Scripted proposals come from `fixtures/` beside the task or `--fixtures PATH`. The uv option `--offline` only affects dependency resolution.
 
+### Standalone review
+
+Choose one input. These commands request a fresh advisory review and never initiate repairs.
+
+```sh
+factory review --base main --head HEAD --json
+factory review --working-tree --json
+factory review RUN_ID --json
+```
+
+From a Git root, branch review compares the merge base to the pinned head and ignores local edits. Working-tree review uses [local verification inputs](#local-verification). Both report `unverified` and save private evidence under `$FACTORY_HOME/reviews`. For offline Git review use `--demo --review-fixtures DIR`. Saved review needs the original revision and intact evidence. It leaves the delivery status unchanged.
+
+### Authorize a review repair
+
+For an unexpected P1 on an enforced delivery, use `factory inspect RUN_ID` to find the ID. Apply the patch in a disposable checkout of the recorded base. Run `factory verify --verification /path/to/trusted.toml --json` there with one relevant independent acceptance case. Use a distinct check for each finding.
+
+- Record evidence only with `factory resume RUN_ID --review-evidence FINDING_ID=VERIFY_RUN_ID`. This leaves the run blocked (exit 3) without calling a model.
+- To attest relevance and permit generation, use `factory resume RUN_ID --review-repair FINDING_ID=VERIFY_RUN_ID`. Repeat the flag for each P1.
+
+The factory checks the base, candidate, patch and evidence digests. A completed behavioral failure confirms the claim. Passing or conflicting evidence, timeouts and infrastructure failures cannot authorize repair. Reserve preauthorization on `run --review enforced` for predictable regressions with an exact finding ID and a focused failing check from the same base. The factory must reproduce the failure on the actual candidate.
+
+`--max-review-repairs` defaults to two within `--max-retries` and is fixed at authorization. Inspect `review_assessments`, `review_probes`, `review_repairs` and `repair_budget` for evidence and remaining limits. Restore missing prerequisites before resuming. If a repair provider times out or terminates with uncertain completion, inspect the run. Resume will not repeat that dispatch or charge a completed repair.
+
 ## Codex skills
 
 Run `factory skills install`, check `factory skills list`, then open Codex in the project. The installer links packaged skills into `~/.agents/skills` and preserves conflicting entries.
@@ -132,7 +155,7 @@ Keep state outside the target. The default is `$XDG_STATE_HOME/software-factory`
 
 ## Retries and blockers
 
-The factory retries invalid proposals, failed candidate checks, and timed-out attempts within the retry budget (`--max-retries`, default 2, range 0–10). Repeating a failed patch or exhausting attempts ends the run.
+Before review, the factory retries invalid proposals, failed candidate checks, and timed-out attempts within the retry budget (`--max-retries`, default 2, range 0–10). Repeating a failed patch or exhausting attempts ends the run.
 
 A baseline timeout, missing prerequisite, interrupted Docker client, or failed implementation process blocks the run. After you fix the cause, `resume` checks the saved patch and retries interrupted verification before asking for another proposal.
 

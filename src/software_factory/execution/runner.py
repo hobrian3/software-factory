@@ -6,11 +6,13 @@ from tempfile import TemporaryDirectory
 
 from .. import harness, replay, verification, workspace
 from ..agents import Agent
+from ..agents.base import ProviderUnavailable
 from ..artifacts import Run, write
 from ..harness.config import Harness
 from ..models import Request, Task, Verification
 from ..test_quality import flags, test_path
 from ..verification import image_id
+from .repair import recheck
 from .review import gate
 
 
@@ -39,17 +41,40 @@ def propose(run, agent, request, repair_of):
         attempt=request.attempt,
         feedback_bytes=len(request.feedback.encode()),
     )
+    call = dict(attempt=request.attempt, review_repair_of=repair_of)
+    report.setdefault("agent_calls", []).append(call)
+    if repair_of in report.get("repair_origins", {}):
+        # A hard stop before checkpointing the patch leaves dispatch ambiguous.
+        report["repair_dispatch"] = request.attempt
+        run.save()
     called = time.monotonic()
     try:
-        return agent.propose(request, report.get("agent_timeout_seconds", 300))
+        proposal = agent.propose(request, report.get("agent_timeout_seconds", 300))
+    except (FileNotFoundError, PermissionError, ProviderUnavailable):
+        call["status"] = "unavailable"
+        report.pop("repair_dispatch", None)
+        raise
+    except Exception as exc:
+        if "repair_dispatch" in report:
+            # A provider can finish generating before its process dies or times out.
+            call["status"] = "interrupted"
+            reason = "repair provider interrupted"
+            if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+                reason = "repair provider timed out"
+            elif isinstance(exc, subprocess.CalledProcessError) and exc.returncode < 0:
+                reason = f"repair provider terminated by signal {-exc.returncode}"
+            raise RuntimeError(
+                f"Review blocked: {reason}; inspect the run before retrying"
+            ) from exc
+        call["status"] = "failed"
+        raise
+    else:
+        report.pop("repair_dispatch", None)
+        return proposal
     finally:
-        report.setdefault("agent_calls", []).append(
-            dict(
-                attempt=request.attempt,
-                review_repair_of=repair_of,
-                duration_seconds=round(time.monotonic() - called, 3),
-                usage=getattr(agent, "usage", None),
-            )
+        call.update(
+            duration_seconds=round(time.monotonic() - called, 3),
+            usage=getattr(agent, "usage", None),
         )
 
 
@@ -63,6 +88,10 @@ def deliver(
     retries: int,
 ):
     report = run.report
+    if "repair_dispatch" in report:
+        raise RuntimeError(
+            "Review blocked: repair interrupted before candidate checkpoint; inspect the run"
+        )
     image = (
         spec.image
         if isinstance(spec, Harness)
@@ -142,11 +171,22 @@ def deliver(
                 return
         while True:
             repair_of = None
+            if (
+                not pending
+                and attempts
+                and attempts[-1].get("review_repair_of")
+                in report.get("repair_origins", {})
+            ):
+                recheck(run, attempts[-1])
             if not pending and attempts and attempts[-1]["status"] == "passed":
                 repair = gate(run)
                 if not repair:
                     run.finish("passed")
                     return
+                if len(attempts) >= retries + 1:
+                    raise RuntimeError(
+                        "Review blocked: unresolved findings, repair budget exhausted"
+                    )
                 repair_of, feedback = repair
             number = len(attempts) + 1
             if number > retries + 1:
@@ -254,11 +294,18 @@ def deliver(
                         )
                     if result["status"] == "failed":
                         failed.add(digest)
+                if "candidate_sha256" in report and report.get("repair_policy"):
+                    result["candidate_sha256"] = report["candidate_sha256"]
                 if warnings:
                     result["test_quality_flags"] = warnings
                 result["patch_sha256"] = digest
             if repair_of:
                 result["review_repair_of"] = repair_of
+                if (
+                    repair_of in report.get("repair_origins", {})
+                    and "exit_code" in result
+                ):
+                    report["pending_recheck"] = number
             feedback = result.pop("output")
             result.update(
                 number=number, attempt_seconds=round(time.monotonic() - start, 3)
@@ -276,6 +323,6 @@ def deliver(
             attempts.append(result)
             run.event("attempt_finished", attempt=number, result=result["status"])
             run.save()
-            if result["status"] == "repeated":
+            if result["status"] == "repeated" and not repair_of:
                 break
         run.finish("failed", failure_class="terminal")

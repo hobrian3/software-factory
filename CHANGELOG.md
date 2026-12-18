@@ -1,10 +1,25 @@
 # Changelog
 
-Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/layer6ai-labs/software-factory/releases) for published assets.
+Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
+
+## v0.6.0 — Independent Review and Bounded Repair
+
+[GitHub release](https://github.com/hobrian3/software-factory/releases/tag/v0.6.0) · [Release notes and upgrade guidance](.github/releases/v0.6.0.md)
+
+### Added
+
+- Review a branch from its merge base or review local edits without a saved delivery.
+- Record independent evidence for a P1 finding and explicitly authorize bounded repair. Each correction must pass the original suite and focused checks before fresh review.
+
+### Changed
+
+- Enforced review stops for human intervention on P0 and investigation on unresolved P1 findings. Review remains off by default.
+- Preserve authorized repair budgets across recovery. An uncertain provider dispatch blocks automatic retries.
+- Allow compatible v0.5.0 and v0.6.0 development replays while retaining verifier, dependency and runtime checks.
 
 ## v0.5.0 — Shared Execution and Verification Harness
 
-**Scope frozen, pending release.** [Release notes and upgrade guidance](.github/releases/v0.5.0.md)
+[Published release](https://github.com/hobrian3/software-factory/releases/tag/v0.5.0) · [Release notes and upgrade guidance](.github/releases/v0.5.0.md)
 
 ### Added
 
@@ -22,7 +37,7 @@ Minor versions mark engineering capabilities. Patch versions cover compatible fi
 
 ## v0.3.0 — Portable Execution and Reproducible Verification
 
-**Prepared for release.** [Release notes and upgrade guidance](.github/releases/v0.3.0.md)
+[Published release](https://github.com/hobrian3/software-factory/releases/tag/v0.3.0) · [Release notes and upgrade guidance](.github/releases/v0.3.0.md)
 
 ### Added
 

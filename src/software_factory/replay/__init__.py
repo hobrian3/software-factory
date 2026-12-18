@@ -120,6 +120,13 @@ def compatible(previous, current):
     target = current.get("packages", {}).get("software-factory")
     if (packages.get("software-factory"), target) not in {
         ("0.4.0.dev0", "0.5.0.dev0"),
+        ("0.5.0", "0.6.0.dev0"),
+        ("0.4.0.dev0", "0.6.0"),
+        ("0.5.0.dev0", "0.6.0"),
+        ("0.5.0", "0.6.0"),
+        ("0.6.0.dev0", "0.6.0"),
+        ("0.5.0.dev0", "0.6.0.dev0"),
+        ("0.4.0.dev0", "0.6.0.dev0"),
         ("0.4.0.dev0", "0.5.0"),
         ("0.5.0.dev0", "0.5.0"),
     }:
@@ -176,15 +183,42 @@ def reconstruct(folder: Path, manifest):
 
 def reverify(run: Run):
     manifest = recorded_manifest(run)
+    result = verify_snapshot(run, manifest, run, manifest)
+    report = comparison(manifest, run.report["manifest_sha256"], result)
+    for probe in run.report.get("review_probes", []):
+        if probe["attempt"] != manifest["attempt"]:
+            continue
+        check = Run.load(run.path.parent, run.db, probe["run_id"])
+        profile = recorded_manifest(check)
+        if check.report["manifest_sha256"] != probe["manifest_sha256"]:
+            raise ValueError("Review check manifest changed")
+        actual = verify_snapshot(run, manifest, check, profile)
+        matches = outcome_fields(actual) == probe["outcome"]
+        report.setdefault("review_checks", []).append(
+            dict(
+                finding_id=probe["finding_id"], status=actual["status"], matches=matches
+            )
+        )
+        report["matches"] &= matches
+    return report
+
+
+def verify_snapshot(candidate, snapshot, run, manifest):
+    """Execute pinned verification inputs against an independently pinned tree."""
     check_environment(manifest)
     image = manifest["image_id"]
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        for name in ("acceptance.py", "verification.toml", "change.patch"):
+        (folder / "change.patch").write_bytes(
+            read_checked(
+                candidate.path / "change.patch", snapshot["artifacts"]["change.patch"]
+            )
+        )
+        for name in ("acceptance.py", "verification.toml"):
             data = read_checked(run.path / name, manifest["artifacts"][name])
             (folder / name).write_bytes(data)
         spec = parse((folder / "verification.toml").read_bytes())
-        root = reconstruct(folder, manifest)
+        root = reconstruct(folder, snapshot)
         if isinstance(spec, Harness):
             meta = manifest["harness"]
             from ..harness.local import select
@@ -206,7 +240,7 @@ def reverify(run: Run):
         if isinstance(spec, Harness) and result.get("browser") != meta["browser"]:
             raise ValueError("Browser environment mismatch")
 
-    return comparison(manifest, run.report["manifest_sha256"], result)
+    return result
 
 
 def comparison(manifest, digest, result):
