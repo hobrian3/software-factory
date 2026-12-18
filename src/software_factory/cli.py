@@ -706,6 +706,14 @@ def onboard(
                 project_checks(repo) if config.exists() else info["suggested_checks"]
             )
             info["commands"] = {name: PRESETS[name] for name in checks}
+        if not info.get("capabilities") and not info["commands"]:
+            info["limitations"].append(
+                "No checks selected. Choose reviewed Python presets or a versioned harness before committing. An empty list cannot verify changes."
+            )
+        elif write:
+            info["next_step"] = (
+                "Review and commit .factory/config.toml, then run factory doctor --repo ."
+            )
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise typer.BadParameter(error_message(exc)) from exc
@@ -778,19 +786,78 @@ def verify(
 
 @app.command()
 def doctor(repo: Path = Path("."), verification: Path | None = None):
-    """Check Git, local images and optional Chromium launch without a model."""
+    """Check Git, Docker, committed checks or an external profile before verification."""
     from .harness import browser_check
     from .harness.config import resolve
     from .harness.local import policy
     from .verification import image_id
+    from .workspace import snapshot
 
     repo = repo.resolve()
-    with operation("Doctor"):
-        data = {"head": revision(repo)}
-        subprocess.run(["docker", "info"], capture_output=True, timeout=10, check=True)
-        if verification or (repo / ".factory/config.toml").exists():
-            path, _, spec = policy(repo, verification, None)
-            inputs(path, spec, repo, development=not verification)
+    issues = []
+    data = dict(
+        head=None, docker="unavailable", configuration="unchecked", issues=issues
+    )
+    try:
+        data["head"] = revision(repo)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        issues.append("Install Git and select a repository root with a committed HEAD.")
+
+    try:
+        engine = subprocess.check_output(
+            ["docker", "info", "--format", "{{.OSType}} {{.CgroupVersion}}"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        ).strip()
+        data["docker"] = "ready" if engine == "linux 2" else "unsupported"
+        if data["docker"] == "unsupported":
+            issues.append("Use a Linux Docker engine with cgroup v2.")
+    except (OSError, subprocess.SubprocessError):
+        issues.append(
+            "Install or start Docker and check daemon permissions with docker info."
+        )
+    data["environment_ready"] = bool(data["head"]) and data["docker"] == "ready"
+
+    if data["head"]:
+        try:
+            if git(
+                repo, "status", "--porcelain", "--untracked-files=all", "--", ".factory"
+            ):
+                data["configuration"] = "uncommitted"
+                raise ValueError(
+                    "Review and commit or revert changes under .factory before verifying."
+                )
+            if verification and verification.resolve().is_relative_to(repo):
+                raise ValueError(
+                    "Keep the trusted --verification profile outside the target repository."
+                )
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp) / "source"
+                snapshot(repo, root, data["head"])
+                if not verification and not (root / ".factory/config.toml").exists():
+                    data["configuration"] = "missing"
+                    raise ValueError(
+                        "Run factory onboard --repo . --write, review checks and commit .factory/config.toml, or supply an external --verification PATH."
+                    )
+                path, _, spec = policy(root, verification, None)
+                inputs(
+                    path,
+                    spec,
+                    repo if verification else root,
+                    development=not verification,
+                )
+            data["configuration"] = "external" if verification else "committed"
+            data["capabilities"] = (
+                spec.capabilities if isinstance(spec, Harness) else ["legacy"]
+            )
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            if data["configuration"] == "unchecked":
+                data["configuration"] = "invalid"
+            issues.append(error_message(exc)[:500])
+
+    if not issues:
+        try:
             if isinstance(spec, Harness):
                 data["images"] = {}
                 resolve(spec, data["images"])
@@ -798,4 +865,11 @@ def doctor(repo: Path = Path("."), verification: Path | None = None):
                     data["browser"] = browser_check(spec, None)
             else:
                 data["image"] = image_id(spec.image)
-        typer.echo(json.dumps(data))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            issues.append(
+                f"{error_message(exc)[:500]}. Build or load the trusted images and check their dependencies."
+            )
+    data["verification_ready"] = not issues
+    typer.echo(json.dumps(data, indent=2))
+    if issues:
+        raise typer.Exit(2)

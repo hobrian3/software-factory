@@ -3,6 +3,21 @@ import json
 import pytest
 
 from software_factory.cli import project_checks
+from software_factory.workspace import git
+
+
+def commit(repo, message):
+    git(repo, "add", ".")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        message,
+    )
 
 
 def test_discovery(factory, repo):
@@ -86,3 +101,92 @@ def test_unittest_ci(factory, repo):
     assert json.loads(factory("onboard", "--repo", repo))["commands"] == {
         "unittest": ["python", "-m", "unittest"]
     }
+
+
+def test_doctor_docker_unavailable(factory, repo, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError()
+
+    monkeypatch.setattr("subprocess.check_output", unavailable)
+    data = json.loads(factory("doctor", "--repo", repo, code=2))
+    assert data["docker"] == "unavailable" and not data["environment_ready"]
+    assert not data["verification_ready"] and data["configuration"] == "missing"
+    assert "docker info" in str(data["issues"])
+
+
+def test_doctor_empty_or_invalid_configuration(factory, repo, monkeypatch):
+    monkeypatch.setattr("subprocess.check_output", lambda *a, **kw: "linux 2")
+    info = json.loads(factory("onboard", "--repo", repo, "--write"))
+    assert "No checks" in str(info["limitations"])
+    config = repo / ".factory/config.toml"
+    for text, message in [
+        (config.read_text(), "No checks configured"),
+        ('version=1\n[harness]\ncapabilities=["mobile"]', "commands"),
+    ]:
+        config.write_text(text)
+        commit(repo, "config")
+        data = json.loads(factory("doctor", "--repo", repo, code=2))
+        assert data["environment_ready"] and not data["verification_ready"]
+        assert data["configuration"] == "invalid" and message in str(data["issues"])
+        assert message in factory("verify", "--repo", repo, code=2)
+
+
+@pytest.mark.docker
+def test_first_project(tmp_path, factory):
+    """Exercise the getting-started steps without evaluating Markdown or target code on the host."""
+    repo = tmp_path / "shipping"
+    repo.mkdir()
+    git(repo, "init")
+
+    shipping = repo / "shipping.py"
+    shipping.write_text("def fee(total):\n    return 0 if total >= 50 else 5\n")
+    (repo / "test_shipping.py").write_text(
+        "from shipping import fee\n\ndef test_threshold():\n    assert fee(49) == 5\n    assert fee(50) == 0\n"
+    )
+    commit(repo, "Shipping baseline")
+    args = ["--repo", repo]
+    missing = json.loads(factory("doctor", *args, code=2))
+    assert missing["environment_ready"] and missing["configuration"] == "missing"
+    assert "onboard" in str(missing["issues"])
+    assert "Missing verification profile" in factory("verify", *args, code=2)
+    preview = json.loads(factory("onboard", *args))
+    assert preview["suggested_checks"] == ["pytest"] and not preview["configured"]
+    created = json.loads(factory("onboard", *args, "--write"))
+    assert created["configured"] and "commit" in created["next_step"]
+    assert (repo / ".factory/config.toml").read_text() == 'checks = ["pytest"]\n'
+    assert (
+        json.loads(factory("doctor", *args, code=2))["configuration"] == "uncommitted"
+    )
+    commit(repo, "Add reviewed verification settings")
+    ready = json.loads(factory("doctor", *args))
+    assert ready["verification_ready"] and ready["configuration"] == "committed"
+    assert ready["images"]["pytest"].startswith("sha256:")
+    assert "development passed" in factory("verify", *args)
+    shipping.write_text("def fee(total):\n    return 0 if total > 50 else 5\n")
+    assert "development failed" in factory("verify", *args, code=1)
+    shipping.write_text("def fee(total):\n    return 5 if total < 50 else 0\n")
+    result = json.loads(factory("verify", *args, "--json"))
+    assert result["status"] == "passed"
+    key = result["run_id"]
+    assert json.loads(factory("inspect", key))["status"] == "passed"
+    assert "+    return 5 if total < 50 else 0" in factory("diff", key)
+    assert json.loads(factory("replay", key))["matches"]
+    assert git(repo, "status", "--porcelain") == b" M shipping.py\n"
+
+
+def test_doctor_runtime_issues(factory, repo, example, monkeypatch):
+    def docker(args, **kwargs):
+        if args[:2] == ["docker", "info"]:
+            return "linux 2"
+        raise FileNotFoundError()
+
+    args = ["doctor", "--repo", repo, "--verification", example / "data.toml"]
+    monkeypatch.setattr("subprocess.check_output", docker)
+    result = json.loads(factory(*args, code=2))
+    assert result["configuration"] == "external"
+    assert result["environment_ready"] and not result["verification_ready"]
+    assert "python:3.12-slim" in result["issues"][0]
+    monkeypatch.setattr("subprocess.check_output", lambda *a, **kw: "windows 1")
+    result = json.loads(factory(*args, code=2))
+    assert result["docker"] == "unsupported" and not result["environment_ready"]
+    assert "Linux" in result["issues"][0]
