@@ -51,11 +51,7 @@ def prepare(run: Run, *, standalone: bool):
             original = None
         saved = Path(tmp) / "change.patch"
         saved.write_bytes(patch)
-        workspace.git(root, "apply", "--index", str(saved))
-        if "file_mode" in m:
-            workspace.prepare_source(root, m["file_mode"])
-        if replay.tree_hash(root) != m["candidate_sha256"]:
-            raise ValueError("Review candidate tree mismatch")
+        replay.apply_checked(root, saved, m["candidate_sha256"], m.get("file_mode"))
         if original is None:
             return None
         try:

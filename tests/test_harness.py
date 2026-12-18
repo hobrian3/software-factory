@@ -687,3 +687,61 @@ def test_job_errors_are_not_startup_failures(repo, tmp_path):
     result = harness.verify(repo, spec, tmp_path, tmp_path)
     assert result["status"] == "failed"
     assert [x["exit_code"] for x in result["project_checks"]] == [1, 125, 127, 125]
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("profile", ["verification.toml", "data.toml"])
+def test_delivery_rejects_checkout_drift(repo, example, tmp_path, factory, profile):
+    (repo / ".gitattributes").write_text("processor.py text eol=crlf\n")
+    commit(repo)
+    before = (repo / "processor.py").read_bytes()
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    shutil.copy(example / "fixtures/2.json", fixtures / "1.json")
+    key = factory(
+        "run",
+        "--demo",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--fixtures",
+        fixtures,
+        "--verification",
+        example / profile,
+        "--max-retries",
+        0,
+        code=3,
+    ).split()[1]
+    report = json.loads(factory("inspect", key))
+    assert "tree mismatch" in report["error"]
+    assert "manifest_sha256" not in report
+    assert (repo / "processor.py").read_bytes() == before
+
+
+@pytest.mark.parametrize("edit", ["normalized", "mode", "changed"])
+def test_local_git_normalization(repo, example, factory, edit):
+    file = repo / "notes"
+    (repo / ".gitattributes").write_text("notes text eol=crlf\n")
+    file.write_bytes(b"old\r\n")
+    commit(repo)
+    if edit == "mode":
+        git(repo, "config", "core.filemode", "false")
+        file.chmod(0o755)
+    else:
+        file.write_bytes(b"old\n" if edit == "normalized" else b"new\n")
+    before = (file.read_bytes(), file.stat().st_mode, git(repo, "ls-files", "--stage"))
+    result = factory(
+        "verify",
+        "--repo",
+        repo,
+        "--verification",
+        example / "verification.toml",
+        code=1,
+    )
+    assert "Git hid" in result or "tree mismatch" in result
+    assert before == (
+        file.read_bytes(),
+        file.stat().st_mode,
+        git(repo, "ls-files", "--stage"),
+    )

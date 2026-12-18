@@ -144,6 +144,17 @@ def check_environment(manifest):
         raise ValueError(f"Required Docker image unavailable: {image}") from exc
 
 
+def apply_checked(root, patch, expected, mode):
+    if patch.stat().st_size:
+        workspace.git(root, "apply", "--index", str(patch.resolve()))
+    if mode is not None:
+        workspace.prepare_source(root, mode)
+    if tree_hash(root) != expected:
+        raise ValueError(
+            "Reconstructed candidate tree mismatch. Check Git attributes and checkout normalization."
+        )
+
+
 def reconstruct(folder: Path, manifest):
     root = folder / "source"
     repo = Path(manifest["repo"])
@@ -152,14 +163,14 @@ def reconstruct(folder: Path, manifest):
         if not repo.is_dir():
             raise ValueError(f"Original repository unavailable: {repo}")
         workspace.snapshot(repo, root, base)
-        if (folder / "change.patch").stat().st_size:
-            workspace.git(root, "apply", "--index", str(folder / "change.patch"))
+        apply_checked(
+            root,
+            folder / "change.patch",
+            manifest["candidate_sha256"],
+            manifest.get("file_mode"),
+        )
     except subprocess.SubprocessError as exc:
         raise ValueError(f"Cannot reconstruct patch at base commit {base}") from exc
-    if "file_mode" in manifest:
-        workspace.prepare_source(root, manifest["file_mode"])
-    if tree_hash(root) != manifest["candidate_sha256"]:
-        raise ValueError("Reconstructed candidate tree mismatch")
     return root
 
 

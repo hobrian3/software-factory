@@ -72,6 +72,7 @@ def deliver(
         root = Path(tmp) / "source"
         base = workspace.snapshot(repo, root, report.get("base_commit"))
         report.update(
+            repo=str(repo),
             task_kind=task.kind,
             base_commit=base,
             agent_version=agent.version,
@@ -130,7 +131,10 @@ def deliver(
                 / "change.patch",
                 report["patch_sha256"],
             )
-            workspace.git(root, "apply", "--index", str(saved.resolve()))
+            if "candidate_sha256" in report:
+                replay.apply_checked(root, saved, report["candidate_sha256"], 0o644)
+            else:
+                workspace.git(root, "apply", "--index", str(saved.resolve()))
         if attempts:
             feedback = attempts[-1].get("feedback", "")
             if attempts[-1]["status"] == "repeated":
@@ -190,6 +194,7 @@ def deliver(
                 if digest != report.get("patch_sha256"):
                     report.pop("manifest_sha256", None)
                     (run.path / "manifest.json").unlink(missing_ok=True)
+                report.pop("candidate_sha256", None)
                 report.update(
                     patch="change.patch",
                     patch_sha256=digest,
@@ -232,10 +237,21 @@ def deliver(
                         "output": "Previously failed candidate",
                     }
                 else:
-                    run.save()
                     workspace.prepare_source(root)
-                    run.event("verifying", attempt=number)
-                    result = harness.verify_candidate(root, spec, tests, folder, image)
+                    report["candidate_sha256"] = replay.tree_hash(root)
+                    run.save()
+                    with TemporaryDirectory() as candidate:
+                        checkout = Path(candidate)
+                        (checkout / "change.patch").write_bytes(
+                            replay.read_checked(run.path / "change.patch", digest)
+                        )
+                        verified = replay.reconstruct(
+                            checkout, {**report, "file_mode": 0o644}
+                        )
+                        run.event("verifying", attempt=number)
+                        result = harness.verify_candidate(
+                            verified, spec, tests, folder, image
+                        )
                     if result["status"] == "failed":
                         failed.add(digest)
                 if warnings:

@@ -14,6 +14,8 @@ Scripted proposals (`--demo` only) are numbered JSON files in `fixtures/` beside
 
 ## Verification
 
+Before verification, the factory applies the cumulative patch with `git apply --index` in another disposable checkout of the pinned base. The reconstructed file bytes and modes must match the proposed snapshot. A mismatch blocks delivery, including on resume. Inspect Git attributes, line endings and executable bits before resubmitting. Local verification also compares tracked files that Git omitted from its diff and rejects hidden changes.
+
 Functional work requires independent evidence of changed behavior. Before generation, run the same trusted suite against the pinned base commit and require a failure. An already passing baseline ends the run without spending a proposal. A timeout or infrastructure error blocks it. Keep checks deterministic and exercise observable results. A failing baseline alone cannot establish that a check tests the right behavior.
 
 The factory classifies the cumulative Git diff, so listing an unchanged source file cannot disguise a documentation-only edit. Recognized documentation includes Markdown, MDX, reStructuredText, AsciiDoc, plain or `.txt` README, CHANGELOG, CONTRIBUTING and AUTHORS files, and `.txt` files under root `doc/` or `docs/`. Explicit documentation tasks skip the baseline and can change only these files. Every candidate must pass independent checks to qualify for review.

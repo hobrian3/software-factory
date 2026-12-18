@@ -34,11 +34,20 @@ def check_hidden_edits(repo, root, names):
     for entry in git(repo, "ls-files", "-v", "-z").split(b"\0")[:-1]:
         tag, raw = entry.split(b" ", 1)
         skipped = tag.upper() == b"S"
-        if raw in names or not (skipped or tag.islower()):
+        if raw in names:
             continue
         name = raw.decode()
         current = repo / name
         if skipped and sparse and not current.exists() and not current.is_symlink():
+            continue
+        original = root / name
+        if (
+            original.is_symlink()
+            and current.is_symlink()
+            and original.readlink() == current.readlink()
+        ):
+            continue
+        if original.is_dir() and current.is_dir() and not current.is_symlink():
             continue
         source = safe_file(repo, name)
         original = safe_file(root, name)
@@ -48,6 +57,10 @@ def check_hidden_edits(repo, root, names):
             or (source.stat().st_mode ^ original.stat().st_mode) & 0o100
             or not filecmp.cmp(source, original, shallow=False)
         ):
+            if not (skipped or tag.islower()):
+                raise HiddenEdit(
+                    f"Git hid a change to {name!r}. Check Git normalization and executable permissions."
+                )
             flag = "skip-worktree" if skipped else "assume-unchanged"
             raise HiddenEdit(
                 f"Git hid a change to {name!r} marked {flag}. "
@@ -161,6 +174,21 @@ def local(out, db, repo, base, task, external, capability):
         files = inputs(path, spec, repo if external else root, development=not external)
         patch = overlay(repo, root, base)
         prepare_source(root)
+        checkout = Path(tmp) / "candidate"
+        checkout.mkdir()
+        (checkout / "change.patch").write_bytes(patch)
+        try:
+            root = replay.reconstruct(
+                checkout,
+                dict(
+                    repo=repo,
+                    base_commit=base,
+                    candidate_sha256=replay.tree_hash(root),
+                    file_mode=0o644,
+                ),
+            )
+        except ValueError as exc:
+            raise HiddenEdit(str(exc)) from exc
         independent = external and (
             not isinstance(spec, Harness) or spec.browser or spec.data
         )
