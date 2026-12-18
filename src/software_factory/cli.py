@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import tarfile
 import tomllib
 from contextlib import closing, contextmanager
@@ -13,6 +14,7 @@ from uuid import uuid4
 
 import typer
 
+from . import distribution, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Run, connect, now, write
@@ -40,6 +42,7 @@ from .workspace import git, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
+app.command()(updates.update)
 evaluations = typer.Typer(
     help="Measure review quality against isolated reference cases."
 )
@@ -61,8 +64,18 @@ Output = Annotated[
 
 
 @app.callback()
-def factory():
+def factory(ctx: typer.Context):
     """Generate and independently verify a local Git patch."""
+    if ctx.invoked_subcommand != "update":
+        prefix = Path(sys.prefix)
+        if (prefix / "uv-receipt.toml").is_file():
+            try:
+                ctx.with_resource(
+                    distribution.tool_lock(prefix.parent, exclusive=False)
+                )
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc)) from exc
+        updates.notify()
 
 
 def show_review(entry, decision=None):

@@ -6,6 +6,8 @@ For a functional delivery, the same acceptance suite must fail on the original c
 
 Your working tree stays untouched until you apply the patch. The factory never pushes, merges, or deploys.
 
+For restricted networks, see [offline installation](docs/reference.md#offline-installation) and [updates](docs/reference.md#updates).
+
 <a id="quickstart"></a>
 
 ## Run the demo

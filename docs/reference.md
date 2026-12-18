@@ -201,10 +201,101 @@ In the implementation benchmark, A/B use one-shot Codex/Copilot. C/D add repair.
 
 Experiments keep separate queues and `evaluation.json` under `FACTORY_HOME/evaluations/ID`. Missing usage and undefined rates are `null`.
 
+## Offline installation
+
+For a user-level installation, preinstall uv (tested with 0.13.3) and native
+CPython 3.12. No package index, existing cache or administrator access is needed.
+
+| Archive suffix | System | Python |
+| --- | --- | --- |
+| `macos-arm64` | macOS 11+ on Apple Silicon, native terminal | CPython 3.12 |
+| `linux-amd64` | Linux x86_64, glibc 2.17+ | CPython 3.12 |
+
+These targets describe installation. Docker, verification images, model providers
+and project dependencies remain separate. Standard wheel and source installation
+still support Python 3.12+.
+
+Download the archive and SHA256SUMS from the same [trusted release](https://github.com/hobrian3/software-factory/releases)
+or approved mirror. Verify the hash before running anything. Use a fresh extraction
+directory. For example, on Apple Silicon with v0.6.1, run
+
+```sh
+archive=software-factory-0.6.1-offline-macos-arm64.tar.gz
+grep -F "  $archive" SHA256SUMS | shasum -a 256 -c -
+tar -xzf "$archive"
+cd software-factory-offline
+./install.sh --verify
+./install.sh
+"$(uv tool dir --bin)/factory" --help
+```
+
+On Linux substitute `linux-amd64` and use `sha256sum -c -`. Put the directory
+printed by `uv tool dir --bin` on PATH. The installer accepts a repeat invocation,
+synchronizes missing packaged skill links and preserves custom entries.
+Check `factory skills list` for conflicts. Keep the archive for recovery.
+
+## Updates
+
+Update management operates on the current user's uv tool installation. The original
+installation method does not determine connectivity. No update path resolves packages
+against PyPI. Do not run an installer while other users or processes are using the
+same tool. Keep the original interpreter installed.
+
+| Command | Behavior |
+| --- | --- |
+| `factory update --check` | Request the latest stable version without downloading any assets. |
+| `factory update` | Show the version change and request approval before downloading the checksums and native archive. Declining leaves the installation untouched. |
+| `factory update --yes` | Explicitly authorize this download and installation for an unattended run. |
+| `factory update --offline PATH` | Authorize a local upgrade from an extracted directory or an archive with its adjacent SHA256SUMS. |
+| `factory update --rollback` | Restore the last compatible tool environment without a download. |
+
+Automatic discovery is off by default. Set `FACTORY_UPDATE_CHECK=1` to allow a
+background request on ordinary commands, at most once every 24 hours per source.
+A later command prints a cached notification to stderr. Explicit checks request
+fresh metadata. Failures do not block regular commands. Set `FACTORY_OFFLINE=1`
+or `UV_OFFLINE=1` to disable automatic and manual network checks. Local upgrades
+and rollback still work. These settings control updates, not agent or Docker access.
+
+The default metadata endpoint is GitHub Releases for `hobrian3/software-factory`.
+To use an internal mirror, set `FACTORY_UPDATE_SOURCE` to its HTTPS **latest stable
+release JSON** URL. Serve a GitHub-compatible response such as
+
+```json
+{
+  "tag_name": "v0.6.1",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+    {"name": "SHA256SUMS", "browser_download_url": "https://packages.example.org/v0.6.1/SHA256SUMS"},
+    {"name": "software-factory-0.6.1-offline-linux-amd64.tar.gz", "browser_download_url": "https://packages.example.org/v0.6.1/software-factory-0.6.1-offline-linux-amd64.tar.gz"}
+  ]
+}
+```
+
+Provide a matching asset for each supported platform. Use trusted HTTPS endpoints
+and your organization's approved proxy and CA configuration. The client does not
+provide mirror login or a certificate bypass. Checksums detect corruption, but an
+attacker controlling both the archive and checksum file could replace both.
+
 ## Upgrades and rollback
 
-1. Stop workers. Back up the entire state directory, including SQLite and run artifacts. Keep the previous wheel, dependency constraints, and runtime images.
-2. From the reviewed checkout, run `uv tool install --force .`. If you installed skills, run `factory skills sync`.
-3. Check `factory status` and replay a known run before restarting workers. A changed verifier may require the original installation even when the database is readable.
+1. Stop workers and back up private state, including SQLite and run artifacts.
+   Keep the old wheel, interpreter, dependency constraints and runtime images.
+2. For v0.6.0 or earlier, run `./install.sh --upgrade` from the verified new
+   archive. For newer uv tool installations, use an update command above. The
+   checkout workflow remains `uv tool install --force .` followed by
+   `factory skills sync` for existing shared skills.
+3. Check `factory status` and replay a known run. Matching Python patch, verifier,
+   dependencies and runtime images are still required. A compatible existing
+   CPython 3.12 interpreter is reused on upgrade.
 
-To roll back, stop workers and preserve newer state separately. Reinstall the old wheel with its matching dependencies, restore its state backup, and sync installed skills. Never edit recorded versions or digests to force a replay.
+For a managed upgrade, run `factory update --rollback` or `./install.sh --rollback`
+to restore the previous tool. This leaves newer execution data intact. If the
+process was killed mid-upgrade, rerun the installer from the verified bundle to
+recover. Keep the same HOME, UV_TOOL_DIR and UV_TOOL_BIN_DIR. An older CLI or
+another state directory can lack a shared execution lock, so stop those commands
+first. The parent of the uv tools directory must be writable and on the same filesystem as the tool.
+
+For a manual checkout installation or incompatible runtime, preserve newer state
+separately and reinstall the old wheel with matching dependencies and state backup.
+Never edit recorded versions or digests to force replay.

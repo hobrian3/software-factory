@@ -4,6 +4,7 @@ on:
     tags: ['v*']
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -48,9 +49,87 @@ jobs:
           factory skills list
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: software-factory-${{ github.ref_name }}
+          name: standard
           if-no-files-found: error
           path: |
             dist/*.whl
             dist/*.tar.gz
             dist/SHA256SUMS
+
+  offline:
+    needs: package
+    strategy:
+      matrix:
+        include:
+          - {target: linux-amd64, runner: ubuntu-24.04}
+          - {target: macos-arm64, runner: macos-15}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.13.3"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Download audited distributions and previous stable wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh run download "$GITHUB_RUN_ID" -n standard -D dist
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' |
+            python3 -c 'import os,re,sys
+          def key(tag): return tuple(map(int,tag[1:].split(".")))
+          tags = [s.strip() for s in sys.stdin if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",s.strip())]
+          print(max((t for t in tags if key(t)<key(os.environ["GITHUB_REF_NAME"])),key=key))')
+          gh release download "$previous" -p '*.whl' -p SHA256SUMS -D previous
+          (cd previous && grep '\.whl$' SHA256SUMS | shasum -a 256 -c -)
+      - name: Assemble native archive
+        run: uv run --locked --no-dev python scripts/offline.py "$GITHUB_REF_NAME" "${{ matrix.target }}"
+      - name: Verify Linux offline installation and historical replay
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --network none --user 1000:1000 -e HOME=/tmp \
+            -v "$PWD/dist:/dist:ro" -v "$PWD/previous:/old:ro" \
+            -v "$(command -v uv):/usr/local/bin/uv:ro" \
+            -v "$PWD/scripts/verify_offline.py:/verify.py:ro" \
+            python:3.12-slim python -I /verify.py /dist /old
+          docker pull python:3.12-slim
+          sh scripts/verify_upgrade.sh
+      - name: Verify Apple Silicon offline installation
+        if: runner.os == 'macOS'
+        run: |
+          sandbox-exec -p '(version 1) (allow default) (deny network*)' \
+            "$(uv python find --system 3.12)" -I scripts/verify_offline.py dist previous
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: offline-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            dist/*-offline-*.tar.gz
+            dist/SHA256SUMS
+
+  collect:
+    needs: offline
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Combine verified release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n standard -D dist
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'offline-*' -D bundles
+          for dir in bundles/offline-*; do
+            cp "$dir"/*-offline-*.tar.gz dist/
+            grep '  software-factory-.*-offline-.*\.tar\.gz$' "$dir/SHA256SUMS" >> dist/SHA256SUMS
+          done
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: software-factory-${{ github.ref_name }}
+          if-no-files-found: error
+          path: dist/

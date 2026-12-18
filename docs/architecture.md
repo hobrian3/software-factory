@@ -124,3 +124,24 @@ The benchmark compares one-shot proposals, repair, and optional review under the
 ## Upgrade and rollback
 
 Replay depends on the original verifier and environment. Preserve the matching installation and state together. Follow the [upgrade checklist](reference.md#upgrades-and-rollback) before restarting workers.
+
+Release preparation exports the locked, non-development dependency graph. Native
+runners select hash-checked binary wheels and reuse the audited standard wheel,
+including its skills. The versioned manifest identifies the package, release,
+Python ABI, platform, lock digest, skill names and wheel hashes. Dependencies never
+come from a package index during installation or upgrade.
+
+The updater handles discovery, consent and archive verification separately from
+execution. The optional detached check caches only a version and timestamp per
+source in the user cache. It has no publication or installation role. The CLI and
+the standalone installer share the same standard-library installation code.
+
+Managed commands hold a shared lock in the uv tools directory. Updates require
+exclusive access and check older worker and verification locks. The installer
+records a pending change, moves the existing tool aside, installs at its original
+path and checks dependencies, CLI startup and skills. Keeping the original path
+preserves skill links and executable paths. On success the pending environment
+becomes the one rollback copy beside the uv tools directory (by default
+`.tools-software-factory-offline`). Failure restores the old tool. A subsequent installer invocation
+recovers an interrupted transaction. No migration touches the execution database,
+verification evidence, project configuration or provider settings.

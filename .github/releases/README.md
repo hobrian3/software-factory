@@ -5,7 +5,7 @@ Each minor release delivers a named engineering capability. Use patch versions f
 1. Freeze scope. Set `[project].version` in `pyproject.toml`, run `uv lock`, and update the changelog and affected guides. Copy the [notes template](template.md) to `.github/releases/vX.Y.Z.md`. Match the changelog heading exactly.
 2. From a clean release checkout, run the checks below. Review archive members, credentials, dependency changes and installation from the resulting wheel. Preserve the original installation if replay needs it.
 3. With authorization, submit the reviewed changes for CI. Require green **Factory CI** on the pull request and on the exact merged main commit. Record its SHA. Never tag uncommitted work or move an existing tag.
-4. After tag approval, use the commands below with the verified main SHA. **Prepare release** calls the same verification job, checks the tag and package metadata, builds both distributions and uploads the checked files as a workflow artifact. It has read-only repository permissions.
+4. After tag approval, use the commands below with the verified main SHA. **Prepare release** calls the same verification job, checks the tag and package metadata, audits the standard distributions, verifies each native offline archive, and collects all four distributions and SHA256SUMS in the final workflow artifact. It has read-only repository permissions.
 5. Verify the downloaded checksums and release notes. In a separate copy of the notes, replace the pending verification paragraph with links to both successful runs. After publication approval, create the GitHub release against the existing tag. This procedure does not publish to a package registry.
 
 ## Local validation
@@ -22,6 +22,36 @@ uv build
 uv run --offline python scripts/release.py "$tag" dist
 (cd dist && sha256sum -c SHA256SUMS)
 ```
+
+## Native offline archives
+
+Keep the standard audit above separate. It rejects any unexpected file in dist.
+Use a clean dist directory containing the two audited standard distributions and
+their SHA256SUMS on each runner. The builder requires CPython 3.12, uv and approved
+access to the locked wheels and build-only pip. It consumes the audited wheel
+and a hashed runtime export of uv.lock. It fails when no compatible binary wheel
+or license is present. The archive is separate from the standard source distribution.
+
+On a clean Linux x86_64 checkout after local validation, put the verified previous
+stable wheel in a separate directory and set `previous` to its absolute path.
+
+```sh
+uv run --locked --no-dev python scripts/offline.py "$tag" linux-amd64
+(cd dist && sha256sum -c SHA256SUMS)
+docker run --rm --network none --user 1000:1000 -e HOME=/tmp \
+  -v "$PWD/dist:/dist:ro" -v "$previous:/old:ro" \
+  -v "$(command -v uv):/usr/local/bin/uv:ro" \
+  -v "$PWD/scripts/verify_offline.py:/verify.py:ro" \
+  python:3.12-slim python -I /verify.py /dist /old
+sh scripts/verify_upgrade.sh "$previous"
+```
+
+The Apple Silicon job uses `macos-arm64` and runs the same installer tests under
+a network-denying macOS sandbox. Both jobs exercise an empty cache, failure
+recovery, skill links, custom files, CLI startup and rollback. Linux additionally
+replays an actual scripted run after upgrade. When adding a target, update
+`distribution.TARGETS`, add its native runner and network isolation step, and verify
+the supported interpreter and wheel tags. Do not publish intermediate artifacts.
 
 ## Remote gates
 

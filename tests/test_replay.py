@@ -220,6 +220,11 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.5.0.dev0", "0.6.0"),
         ("0.5.0", "0.6.0"),
         ("0.6.0.dev0", "0.6.0"),
+        ("0.4.0.dev0", "0.6.1"),
+        ("0.5.0.dev0", "0.6.1"),
+        ("0.5.0", "0.6.1"),
+        ("0.6.0.dev0", "0.6.1"),
+        ("0.6.0", "0.6.1"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):
