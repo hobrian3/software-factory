@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
 from ..models import Proposal, Request
-from .base import implementation_prompt
+from .base import ProviderUnavailable, implementation_prompt
 
 
 def usage(path):
@@ -85,7 +85,7 @@ class CopilotSession:
         self.usage = None
         token = os.getenv("COPILOT_GITHUB_TOKEN")
         if not token:
-            raise RuntimeError(
+            raise ProviderUnavailable(
                 "Copilot requires COPILOT_GITHUB_TOKEN in the worker environment"
             )
         with TemporaryDirectory() as tmp, TemporaryFile() as output:

@@ -208,13 +208,26 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
     assert "No verified candidate" in factory("replay", key, code=2)
 
 
-@pytest.mark.parametrize("previous", ["0.4.0.dev0", "0.5.0.dev0"])
-def test_stable_version_still_checks_environment(previous):
+@pytest.mark.parametrize(
+    "previous,target",
+    [
+        ("0.4.0.dev0", "0.5.0"),
+        ("0.5.0.dev0", "0.5.0"),
+        ("0.4.0.dev0", "0.6.0.dev0"),
+        ("0.5.0.dev0", "0.6.0.dev0"),
+        ("0.5.0", "0.6.0.dev0"),
+        ("0.4.0.dev0", "0.6.0"),
+        ("0.5.0.dev0", "0.6.0"),
+        ("0.5.0", "0.6.0"),
+        ("0.6.0.dev0", "0.6.0"),
+    ],
+)
+def test_stable_version_still_checks_environment(previous, target):
     old = {
         "packages": {"software-factory": previous, "pytest": "9"},
         "verifier_sha256": "original",
     }
-    new = {**old, "packages": {**old["packages"], "software-factory": "0.5.0"}}
+    new = {**old, "packages": {**old["packages"], "software-factory": target}}
     assert replay.compatible(old, new)
     assert not replay.compatible(old, {**new, "verifier_sha256": "changed"})
     assert not replay.compatible(

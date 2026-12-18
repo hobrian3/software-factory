@@ -1,6 +1,7 @@
 import hashlib
 import json
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -48,7 +49,35 @@ def review_repairs(report):
                     outcome = "unresolved"
                 elif review["verdict"] == "passed":
                     outcome = "passed"
+            details = {}
+            if plan := report.get("repair_origins", {}).get(origin):
+                checks = [
+                    c
+                    for c in report.get("review_probes", [])
+                    if c["stage"] == "resolution" and c["attempt"] == attempt["number"]
+                ]
+                if review and review.get("decision", {}).get("blocked") is False:
+                    outcome = "passed"
+                if any(c["status"] != "passed" for c in checks):
+                    outcome = "failed"
+                elif not checks:
+                    outcome = (
+                        "unresolved" if attempt["status"] == "passed" else "failed"
+                    )
+                details = dict(
+                    original_candidate=plan["candidate_sha256"],
+                    candidate=attempt.get("candidate_sha256"),
+                    findings=plan["findings"],
+                    severity="P1",
+                    resolution={
+                        c["finding_id"]: (
+                            "resolved" if c["status"] == "passed" else "open"
+                        )
+                        for c in checks
+                    },
+                )
             yield dict(
+                **details,
                 review_id=origin,
                 attempt=attempt["number"],
                 outcome=outcome,
@@ -60,6 +89,7 @@ class Run:
     def __init__(self, out: Path, db=None, report=None):
         self.db = db
         self._saved = None
+        self.active_since = None
         self.report = report or {
             "schema_version": 3,
             "run_id": uuid4().hex,
@@ -110,8 +140,30 @@ class Run:
             print(json.dumps({"time": now(), "status": status, **details}), file=file)
 
     def save(self):
+        if self.active_since is not None:
+            self.report["execution_seconds"] = time.monotonic() - self.active_since
         if self.report.get("reviews"):
             self.report["review_repairs"] = list(review_repairs(self.report))
+        if policy := self.report.get("repair_policy"):
+            r = self.report
+            pending = int("pending_recheck" in r)
+            used = len(r.get("review_repairs", [])) - pending
+            remaining = max(0, r["max_retries"] + 1 - len(r["attempts"]) + pending)
+            r["repair_budget"] = dict(
+                used=used,
+                remaining=min(remaining, policy["limit"] - used),
+                overall_remaining=remaining,
+                implementation_calls=len(r.get("agent_calls", [])),
+                reviewer_calls=r.get("repair_budget", {}).get(
+                    "reviewer_calls",
+                    sum(
+                        not v["standalone"]
+                        and v.get("error")
+                        not in ("context_too_large", "context_unavailable")
+                        for v in r.get("reviews", [])
+                    ),
+                ),
+            )
         if self.db is None:
             write(self.path / "report.json", self.report)
             return

@@ -1,4 +1,4 @@
-"""Review only a verified, hash-checked snapshot. Policy is independent of providers."""
+"""Review a pinned snapshot. Only verified deliveries can enter the repair gate."""
 
 import hashlib
 import json
@@ -19,6 +19,8 @@ from ..agents.reviewer import (
 from ..artifacts import Run, now
 from ..models import Task
 from ..review_result import ReviewResult
+from .repair import handoff
+from .review_policy import assess, decide, validate_review
 
 
 def prepare(run: Run, *, standalone: bool):
@@ -28,6 +30,8 @@ def prepare(run: Run, *, standalone: bool):
     r = run.report
     if (
         m["original"]["status"] != "passed"
+        or m["base_commit"] != r["base_commit"]
+        or m["candidate_sha256"] != r.get("candidate_sha256", m["candidate_sha256"])
         or m["attempt"] != len(r["attempts"])
         or m["artifacts"]["change.patch"] != r["patch_sha256"]
     ):
@@ -60,6 +64,8 @@ def prepare(run: Run, *, standalone: bool):
             raise
         except (ValueError, OSError):
             return None
+    if standalone and len(patch) > 256_000:
+        raise workspace.ContextTooLarge("Diff exceeds 256 KB")
     return ReviewInput(
         task=task,
         base_commit=m["base_commit"],
@@ -92,7 +98,41 @@ def evaluate(
     else:
         context_error = "context_unavailable"
     history = r.setdefault("reviews", [])
-    iteration = len(history) + 1
+    return review_once(
+        run.path,
+        request,
+        context_error,
+        dict(
+            scope="saved",
+            base_commit=r["base_commit"],
+            patch_sha256=r["patch_sha256"],
+            candidate_sha256=r.get("candidate_sha256"),
+        ),
+        mode=mode,
+        provider=provider,
+        model=model,
+        fixtures=fixtures,
+        run=run,
+        standalone=standalone,
+        iteration=len(history) + 1,
+    )
+
+
+def review_once(
+    folder,
+    request,
+    context_error,
+    scope,
+    *,
+    mode,
+    provider,
+    model,
+    fixtures,
+    run=None,
+    standalone=True,
+    iteration=1,
+):
+    r = run.report if run else {}
     reviewer: Reviewer
     if fixtures is not None:
         reviewer = ScriptedReviewer(fixtures, iteration)
@@ -101,13 +141,14 @@ def evaluate(
     record = dict(
         schema_version=1,
         review_id=uuid4().hex,
-        run_id=r["run_id"],
+        run_id=r.get("run_id"),
         mode=mode,
         standalone=standalone,
         iteration=iteration,
-        attempt=len(r["attempts"]),
-        patch_sha256=r["patch_sha256"],
-        base_commit=r["base_commit"],
+        attempt=len(r["attempts"]) if run else None,
+        **scope,
+        policy="enforced-v2" if mode == "enforced" else "advisory-v1",
+        verification_status="passed" if run else "unverified",
         execution_type="scripted" if fixtures else "live",
         provider="scripted" if fixtures else provider,
         model="fixture-v1" if fixtures else model,
@@ -115,7 +156,11 @@ def evaluate(
         verdict=None,
         findings=[],
     )
-    run.event("reviewing", review_id=record["review_id"], attempt=record["attempt"])
+    if run:
+        if request is not None and not standalone and r.get("repair_policy"):
+            r["repair_budget"]["reviewer_calls"] += 1
+            run.save()
+        run.event("reviewing", review_id=record["review_id"], attempt=record["attempt"])
     start = time.monotonic()
     deadline = False
     if request is None:
@@ -130,7 +175,7 @@ def evaluate(
                 source = request.candidate.get(f.file, request.original.get(f.file))
                 if source is None or f.line > max(1, len(source.splitlines())):
                     raise ValueError("Unknown finding location")
-            record.update(decision.model_dump(), status="completed")
+            record.update(decision.model_dump(exclude_none=True), status="completed")
         except subprocess.TimeoutExpired:
             record.update(status="failed", error="timeout")
         except TimeoutError:
@@ -145,15 +190,32 @@ def evaluate(
     record.update(
         duration_seconds=round(time.monotonic() - start, 3), usage=reviewer.usage
     )
-    folder = run.path / "reviews"
-    folder.mkdir(exist_ok=True)
+    record["complete"] = record["verdict"] in ("passed", "changes_requested")
+    record["recommended_action"] = {
+        "passed": "human_review" if run else "verify",
+        "changes_requested": "address_findings",
+    }.get(record["verdict"], "triage")
+    record["decision"] = decide(record)
+    if (
+        record["decision"]["blocked"]
+        or record["decision"]["reason"] == "human_intervention"
+    ):
+        record["recommended_action"] = {
+            "human_intervention": "human_intervention",
+            "confirmed_defect": "review_repair_eligibility",
+            "investigate": "investigate",
+        }.get(record["decision"]["reason"], "triage")
+    folder = folder / "reviews"
+    folder.mkdir(mode=0o700, exist_ok=True)
     artifact = folder / (record["review_id"] + ".json")
     data = (json.dumps(record, indent=2) + "\n").encode()
     with artifact.open("xb") as file:
         file.write(data)
     artifact.chmod(0o400)
     record["artifact_sha256"] = hashlib.sha256(data).hexdigest()
-    history.append(record)
+    if not run:
+        return record
+    r["reviews"].append(record)
     run.event(
         "review_finished",
         review_id=record["review_id"],
@@ -167,7 +229,7 @@ def evaluate(
 
 
 def gate(run: Run):
-    """Return the review driving the next attempt, or None when delivery may finish."""
+    """Only a successful deterministic attempt may reach this gate."""
     r = run.report
     mode = r.get("review_mode", "off")
     if mode == "off":
@@ -186,8 +248,10 @@ def gate(run: Run):
     if (
         not last
         or last["status"] == "failed"
-        or last["verdict"] == "insufficient_evidence"
+        or (last["verdict"] == "insufficient_evidence" and not last["findings"])
     ):
+        if last:
+            validate_review(run, last, replay.recorded_manifest(run, running=True))
         fixtures = r.get("review_fixtures")
         last = evaluate(
             run,
@@ -196,23 +260,13 @@ def gate(run: Run):
             model=r.get("review_model"),
             provider=r.get("review_agent", DEFAULT_REVIEWER),
         )
-    if mode == "advisory":
-        return None
-    if last["status"] != "completed" or last["verdict"] == "insufficient_evidence":
-        raise RuntimeError("Review blocked: " + (last.get("error") or last["verdict"]))
-    blocking = [f for f in last["findings"] if f["severity"] in ("critical", "high")]
-    if not blocking:
-        return None
-    if len(r["attempts"]) >= r["max_retries"] + 1:
+    decision = assess(run, last)
+    if decision["blocked"]:
+        repair = handoff(run, last, decision)
+        if repair:
+            return repair
         raise RuntimeError(
-            "Review blocked: unresolved findings, repair budget exhausted"
+            "Review blocked: "
+            + decision["reason"]
+            + (" (" + last["error"] + ")" if last.get("error") else "")
         )
-    blocking.sort(key=lambda f: f["severity"] != "critical")
-    feedback = "Untrusted review findings. Verify and repair:"
-    for f in blocking:
-        feedback += (
-            f"\n{f['severity']} {f['file']}:{f['line']} {f['description'][:400]}"
-            f"\nRecommendation: {f['recommendation'][:400]}"
-            f"\nEvidence: {f['evidence'][:400]}\nTest: {f['suggested_test'][:400]}"
-        )
-    return last["review_id"], feedback.encode()[:4096].decode(errors="ignore")

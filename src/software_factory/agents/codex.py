@@ -96,7 +96,12 @@ class CodexSession:
             finally:
                 events.seek(0)
                 self.usage = codex_usage(events)
-            return output.read_bytes()
+            try:
+                return output.read_bytes()
+            except OSError as exc:
+                raise RuntimeError(
+                    "Codex completed without a readable response"
+                ) from exc
 
 
 class Codex(CodexSession):

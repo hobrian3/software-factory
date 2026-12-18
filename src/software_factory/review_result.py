@@ -4,6 +4,8 @@ from pydantic import Field, StringConstraints, model_validator
 
 from .models import Model
 
+PRIORITY = {"critical": "P0", "high": "P1", "medium": "P2", "low": "P3"}
+
 Detail = Annotated[
     str,
     StringConstraints(
@@ -36,9 +38,22 @@ class Finding(Model):
     file: Detail
     line: int = Field(ge=1)
     description: Detail
+    impact: Detail | None
+    confidence: Literal["high", "medium", "low"] | None
     evidence: Detail
     recommendation: Detail
     suggested_test: Detail
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_fields(cls, value):
+        if isinstance(value, dict):
+            fields = {"impact": None, "confidence": None, **value}
+            for severity, priority in PRIORITY.items():
+                if fields.get("severity") == priority:
+                    fields["severity"] = severity
+            return fields
+        return value
 
 
 class ReviewResult(Model):

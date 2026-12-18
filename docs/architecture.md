@@ -12,9 +12,11 @@ flowchart TD
     Base -->|Tests already pass| Stop["Stop before generation"]
     Agent --> Build["Rebuild the patch in a fresh checkout"]
     Build --> Check{"Acceptance and required checks pass?"}
-    Check -->|No, retries remain| Agent
+    Check -->|Initial failure, retries remain| Agent
+    Check -->|Review repair regression| Block["Block for investigation"]
     Check -->|Yes| Review["Apply the review policy"]
-    Review -->|Repair required, retries remain| Agent
+    Review -->|Authorized, reproduced P1 within budget| Agent
+    Review -->|Other blockers| Block
     Review -->|Policy satisfied| Save["Save the verified patch and report"]
 ```
 
@@ -48,15 +50,26 @@ Project commands can test, lint, or build the candidate. Required commands must 
 
 ## Independent review
 
-Review runs only after deterministic checks pass. The factory verifies the patch and candidate digests, then starts a fresh reviewer session. A reviewer cannot override failed checks or authorize a merge.
+Delivery review runs only after deterministic checks pass. The factory verifies the patch and candidate digests, then starts a fresh reviewer session. A reviewer cannot override failed checks or authorize a merge.
 
 | Policy | Result |
 | --- | --- |
 | `off` (default) | Skip model review. |
 | `advisory` | Record findings or reviewer errors. They do not change the outcome of the checks. |
-| `enforced` | Require a conclusive review. Critical or high findings trigger repair, fresh checks, and another review. |
+| `enforced` | Require a conclusive review. Block on open P0/P1 findings. Repair requires separate authorization and independent reproduction. |
 
 Verification and review share one retry budget. An unavailable or inconclusive enforced review blocks delivery. Evidence integrity failures block delivery under either review mode. [Review options](reference.md#review-options)
+
+The provider recommends severity, impact and confidence. The factory records its own `decision` alongside the original findings. IDs bind the path, line, category, exact case-sensitive description, evidence, recommendation, suggested test and impact. Conflicting details for the same claim require investigation. Earlier IDs remain readable in history but cannot authorize new repairs. Start a new delivery for those findings. Exact repeats use the highest priority. Moving or rewording a finding can change its ID. An absent finding does not resolve an earlier one.
+
+| Recommendation | Enforced decision |
+| --- | --- |
+| Critical (P0) | Stop for human intervention regardless of evidence |
+| High (P1) | Investigate until independently confirmed. If all serious findings are confirmed P1s, require explicit authorization for each before repair |
+| Medium (P2) | Report without blocking |
+| Low (P3) | Advisory only |
+
+Each repair must pass the original suite and every retained reproduction check before fresh review. A repeated candidate, unresolved defect, regression or reviewer disagreement stops repair.
 
 ## Isolation and limits
 
@@ -78,7 +91,7 @@ SQLite is the source of truth for run status. One worker drains each state direc
 | `failed` | Diagnose the failure. Treat any saved patch as incomplete. Submit a new task to try again. |
 | `blocked` | Fix the prerequisite and resume. The factory checks the saved patch and retries the interrupted stage. |
 
-Only blocked runs can resume. `factory resume RUN_ID` renews the deadline and preserves the attempt limit. An interrupted model call may run again. [Recovery walkthrough](../examples/events/README.md#blocked-task-walkthrough)
+Only blocked runs can resume. `factory resume RUN_ID` preserves the attempt limit. It renews the deadline unless review repair is authorized. Authorized repairs share an active-time budget across resumes. Worker downtime is excluded. A hard stop can charge the unused fraction of the last reserved second. An uncertain repair dispatch stays blocked for investigation. [Recovery walkthrough](../examples/events/README.md#blocked-task-walkthrough)
 
 ## Execution records
 
@@ -89,6 +102,8 @@ Each run keeps events, a report, and per-attempt diagnostics. Functional runs al
 `factory replay RUN_ID` reconstructs the saved candidate and repeats its checks. It skips generation, repair, the baseline, and model review. A repeated failure can be reproducible and still return a failing exit code.
 
 Keep the original repository path and reachable commit, saved state, matching verifier and dependencies, and cached images. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
+
+Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
 ## Execution bundles
 

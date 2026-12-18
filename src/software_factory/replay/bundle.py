@@ -187,6 +187,8 @@ def create(run, destination, portable=False, include_image=False):
         )
     if include_image and not portable:
         raise ValueError("--include-image requires --portable")
+    if run.report.get("review_probes"):
+        raise ValueError("Linked private review checks require local replay")
     original = recorded_manifest(run)
     base = original["base_commit"]
     with TemporaryDirectory() as tmp:
