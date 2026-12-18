@@ -1,0 +1,187 @@
+# Operator reference
+
+[Quickstart](../README.md#run-the-demo) · [Architecture](architecture.md) · [Run commands](#run-commands) · [Evaluations](#evaluations) · [Upgrades](#upgrades-and-rollback)
+
+Run project commands from the target repository and `examples/` scripts from the Software Factory checkout. If your shell can't find `factory` after installation, add the directory printed by `uv tool dir --bin` to `PATH`.
+
+## Project setup
+
+`factory onboard --repo .` reads metadata without installing dependencies or running project scripts. Add `--write` to create a missing `.factory/config.toml`. The generated file lists Python presets only. If it contains `checks = []`, choose presets or provide a versioned profile.
+
+| Setup | What to prepare |
+| --- | --- |
+| Python presets | Select `pytest`, `unittest`, `ruff-check`, or `ruff-format`. Run `sh examples/python/build-image.sh` once. The image tag is `software-factory-python:local`. |
+| Versioned profile | Set `version = 1` and define `[harness]`. Start from the [data and command profile](#check-configuration) or [browser profile](#browser-checks). |
+| Legacy delivery | Use the [external profile](../examples/events/verification.toml). Add `--project-checks` to include reviewed presets from the working copy at submission. |
+
+Commit approved project settings for local verification. Pull or build trusted images with dependencies ahead of time. Verification never pulls missing images.
+
+## Local verification
+
+`factory verify --repo .` includes tracked edits, deletions, and nonignored untracked regular files. It reads current working-tree contents, including for staged paths. Keep secrets outside the tree.
+
+- Changes under `.factory/`, sensitive filenames, symlink edits, and files over 4 MB are rejected.
+- Hidden edits cause exit 1. Check `git ls-files -v` for lowercase or `S` entries. Absent sparse-checkout paths keep their committed contents.
+- `--capability commands|browser|data` narrows development checks. For independent checks, supply a trusted external `--task` or `--verification`.
+
+In the demo shell, these commands check the original example. Expect `verify` to exit 1 until you fix the checkout.
+
+```sh
+factory doctor --repo "$target" --verification examples/events/verification.toml
+factory verify --repo "$target" --task examples/events/task.toml --json
+```
+
+## Task inputs
+
+Start with the [events task](../examples/events/task.toml). List exact editable UTF-8 paths in `allowed_paths`. The factory also reads `context`, the root README and pyproject, and applicable AGENTS files. Proposals can replace regular files only. The source limit is 256,000 bytes and the proposal limit is 128,000 bytes.
+
+By default, `verification.toml` lives beside the task. Use `--verification PATH` to select your own profile for a third-party task. Keep trusted assertions, expected results, and baselines outside the target.
+
+Set `kind = "documentation"` for documentation-only changes. The factory classifies the cumulative diff. Functional work must change implementation beyond tests and docs.
+
+## Check configuration
+
+| Type | Contract |
+| --- | --- |
+| Shared runtime | Set `image`, relative `cwd`, public literal `env`, up to 4 CPUs, 64–4096 MiB of memory, and a 1–300 second timeout. Write under `/tmp`. |
+| Commands | Use argument arrays. Set `required = false` for optional commands. A command with `service = true` joins the application over loopback after HTTP readiness. Service checks without Chromium need a cached `python:3.12-slim` probe. |
+| Data | Supply 1–32 trusted input and expected-output pairs. Each pair starts a new container. The timeout covers the whole check. |
+| Legacy pytest | The host fixture `execute(data)` sends JSON to the container's stdin. The command must exit 0 with a single JSON value across stdout and stderr. Tests must exercise the container and cannot skip checks. |
+
+Legacy profiles allow up to 16 supplemental commands, each with a 1–300 second timeout. Each runs under `/app` in a fresh container without shell expansion. With project checks enabled, existing conventional tests, pytest and Ruff configuration, `conftest.py`, and `pyproject.toml` are protected. New regression tests are allowed.
+
+```toml
+[[checks]]
+name = "regression"
+command = ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
+timeout_seconds = 120
+```
+
+## Browser checks
+
+Build the image with network access and run setup once.
+
+```sh
+docker build -t software-factory-browser:1.56 - < examples/annotations/Dockerfile
+sh examples/annotations/setup.sh
+factory doctor --repo examples/annotations/.demo --verification examples/annotations/verification.toml
+factory run --demo --repo examples/annotations/.demo --task examples/annotations/task.toml --max-retries 1
+```
+
+Compare `attempts/NNN/verification.json` and the private `evidence/` directories. The first proposal saves to the wrong record and loses the selection on refresh.
+
+Playwright scenarios use a fresh context per test. The application starts once per verification. Chromium runs in a separate container restricted to the approved origin. Set `width` and `height`, and optionally `headless = false` for Xvfb. An optional `baseline` names a reviewed PNG. Replay never updates it.
+
+Use synthetic data. Screenshots and accessibility text may expose sensitive content. Set `retention`, `screenshots`, and `tracing` to `never`, `on-failure`, or `always`. Retention defaults to failures and does not expire old files. Tracing defaults off. Disabling screenshots also suppresses visual differences and accessibility text. Repairs receive check summaries. Browser assertions and media stay private.
+
+## Live agents
+
+Choose `--agent codex` or `--agent copilot`, or set `FACTORY_AGENT`. The factory stops before submission if you select neither a live agent nor `--demo`. There is no provider fallback.
+
+- **Codex** requires an authenticated Codex CLI.
+- **GitHub Copilot** requires the standalone CLI on `PATH` and `COPILOT_GITHUB_TOKEN` in the worker environment. The adapter uses a temporary home and ignores stored logins, `GH_TOKEN`, and `GITHUB_TOKEN`.
+
+Keep credentials out of arguments, tasks, source, and images. Review what you send. Failure feedback can include 4 KiB of diagnostics. Review context can include up to 64 KB of the original architecture document. Live calls may incur charges.
+
+## Review options
+
+```sh
+factory run --repo . --task ../tasks/task.toml \
+  --verification ../checks/verification.toml \
+  --agent copilot --review advisory --review-agent codex
+```
+
+This example needs both providers. Review policy defaults to `off`. Select `advisory` or `enforced` to enable it. The reviewer defaults to Codex. Use `--review-agent copilot` with `run`, `review`, or `eval review --live` to switch. Choose models separately with `--agent-model` and `--review-model`.
+
+**Enabling review with `--demo` still requests a live reviewer.** For scripted review, also pass `--review-fixtures DIR` with numbered `1.json`, `2.json` responses in the review schema. Scripted proposals come from `fixtures/` beside the task or `--fixtures PATH`. The uv option `--offline` only affects dependency resolution.
+
+## Codex skills
+
+Run `factory skills install`, check `factory skills list`, then open Codex in the project. The installer links packaged skills into `~/.agents/skills` and preserves conflicting entries.
+
+| Work | Skills |
+| --- | --- |
+| Prepare a task | `$factory-onboard-repo`, `$factory-create-task` |
+| Run and diagnose | `$factory-run`, `$factory-triage` |
+| Review or improve the factory | `$factory-review`, `$factory-self-improve` |
+
+Editing a link changes the package. Keep custom skills separate. Run `factory skills sync` after upgrades and `factory skills uninstall` before moving or removing the tool.
+
+## Run commands
+
+Keep state outside the target. The default is `$XDG_STATE_HOME/software-factory` or `~/.local/state/software-factory`. Use the same `FACTORY_HOME` or `--out PATH` across commands.
+
+| Command | Effect |
+| --- | --- |
+| `factory status --json` | List run IDs, states, and attempt counts, newest first. |
+| `factory inspect RUN_ID` | Read recorded checks and reviews without calling a model. |
+| `factory diff RUN_ID` | Show the saved patch without applying it. Check status first. |
+| `factory review RUN_ID` | Request a new live advisory review of a verified patch. Delivery status stays unchanged. |
+| `factory replay RUN_ID` | Recheck the saved candidate without a model. See [replay requirements](architecture.md#replay). |
+| `factory metrics` | Compare live, scripted, local verification, and replay outcomes. Check `by_agent` and `usage_samples` before comparing costs. |
+| `factory worker` | Drain the queue and exit. Worker success alone says nothing about a particular task. |
+| `factory resume RUN_ID` | Continue a blocked task after restoring prerequisites. |
+
+`run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Preserve the original commit, images, and provider configuration for recovery.
+
+| Command | Exit codes |
+| --- | --- |
+| `run` or `resume` | 0 passed or queued, 1 failed, 2 invalid input, 3 blocked |
+| `review` | 0 passed, 1 other verdict, 2 error |
+| `replay` | 0 matching pass, 1 failed or different result, 2 unavailable |
+
+## Retries and blockers
+
+The factory retries invalid proposals, failed candidate checks, and timed-out attempts within the retry budget (`--max-retries`, default 2, range 0–10). Repeating a failed patch or exhausting attempts ends the run.
+
+A baseline timeout, missing prerequisite, interrupted Docker client, or failed implementation process blocks the run. After you fix the cause, `resume` checks the saved patch and retries interrupted verification before asking for another proposal.
+
+The run deadline defaults to 900 seconds (`--timeout`). Agent calls default to 300 seconds (`--agent-timeout`), legacy suites to 60 seconds, and shared runtimes to 30 seconds each.
+
+Inspect `events.jsonl`, `report.json`, `baseline.json` for functional runs, and `attempts/NNN/verification.json`. Replay stores separate records under `replays/`. Only replay trusted local state because local legacy tests execute on the host.
+
+## Bundle commands
+
+For verified legacy delivery runs only. Before sharing, check the task, tracked files, and image layers for secrets. Send the printed SHA-256 through a trusted channel.
+
+```sh
+factory bundle create RUN_ID --portable --include-image --output run.tar
+```
+
+On the receiving machine, set `TRUSTED_SHA256` to the digest supplied separately by the trusted sender.
+
+```sh
+factory bundle inspect run.tar
+factory bundle verify run.tar --sha256 "$TRUSTED_SHA256"
+factory replay --bundle run.tar --sha256 "$TRUSTED_SHA256"
+```
+
+`inspect` and `verify` neither load images nor execute tests. Replay can load a missing embedded image into local Docker, where it stays cached. Never import an untrusted image. Imported pytest suites run in a separate container. Review their criteria independently.
+
+Omit `--include-image` if the exact image is cached. Without `--portable`, supply `--repo PATH` with the pinned commit for verification and replay. The verifier and dependency fingerprints must match.
+
+## Evaluations
+
+| Command | Default behavior |
+| --- | --- |
+| `factory eval list` | List scenarios and configurations. |
+| `factory eval run` | Validate 11 defective/reference pairs in Docker. |
+| `factory eval run --suite identifiers --tests test_generated.py` | Probe a pytest file importing `process` from `processor` against both variants. Build the Python image first. |
+| `factory eval review --suite regression --json` | Score a scripted reviewer that passes everything. Use `--repeat 2` to measure consistency. |
+| `factory eval compare` | Preview the A–H pilot budget. Add `--demo` for scripted execution. |
+
+Live evaluation requires `--live` and `--max-calls`. The limit is 40 adapter calls per batch. A full reviewer pass requests 22 calls. Call budgets do not cap tokens or charges.
+
+A review finding must match the annotated file, line, category, mechanism, and consequence to count as a hit. Any finding on a clean control is a false positive. Inspect ambiguous matches manually. Consistency measures agreement across repeats.
+
+In the implementation benchmark, A/B use one-shot Codex/Copilot. C/D add repair. E/F add same-provider enforced review. G/H use cross-provider review. Check `hidden_evaluated` for coverage. The default pilot allows up to 14 implementation calls and 8 reviews. The full regression matrix requires up to 242 calls across batches.
+
+Experiments keep separate queues and `evaluation.json` under `FACTORY_HOME/evaluations/ID`. Missing usage and undefined rates are `null`.
+
+## Upgrades and rollback
+
+1. Stop workers. Back up the entire state directory, including SQLite and run artifacts. Keep the previous wheel, dependency constraints, and runtime images.
+2. From the reviewed checkout, run `uv tool install --force .`. If you installed skills, run `factory skills sync`.
+3. Check `factory status` and replay a known run before restarting workers. A changed verifier may require the original installation even when the database is readable.
+
+To roll back, stop workers and preserve newer state separately. Reinstall the old wheel with its matching dependencies, restore its state backup, and sync installed skills. Never edit recorded versions or digests to force a replay.
