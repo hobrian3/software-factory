@@ -6,18 +6,19 @@ import json
 import os
 import re
 import selectors
-import signal
 import subprocess
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
-from threading import Thread, current_thread, main_thread
+from threading import Thread
 from uuid import uuid4
 
 from .. import verification
 from ..models import Verification
-from ..verification import container_command
+from ..verification import container_command, owned_container
+from ..verification import remove_container as remove_container
+from ..verification import terminate_cleanly as terminate_cleanly
 from .config import scenario_tests
 
 DRIVER = Path(__file__).with_name("browser_worker.py")
@@ -38,55 +39,9 @@ def fingerprint():
 
 
 @contextmanager
-def terminate_cleanly():
-    def interrupted(*_):
-        raise KeyboardInterrupt
-
-    if current_thread() is not main_thread():
-        yield
-        return
-    previous = signal.signal(signal.SIGTERM, interrupted)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, previous)
-
-
-def remove_container(name, label):
-    # The client can exit before the service. A name alone may be reused.
-    identity = subprocess.check_output(
-        [
-            "docker",
-            "container",
-            "ls",
-            "-aq",
-            "--no-trunc",
-            "--filter",
-            f"name=^/{name}$",
-            "--filter",
-            f"label={label}",
-        ],
-        timeout=5,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    ).strip()
-    if not identity:
-        return
-    if not re.fullmatch("[0-9a-f]{64}", identity):
-        raise RuntimeError("Unexpected Docker container identity")
-    result = subprocess.run(
-        ["docker", "rm", "-f", identity], capture_output=True, timeout=10
-    )
-    if result.returncode and b"No such container" not in result.stderr:
-        raise RuntimeError("Failed to remove verification container " + identity)
-
-
-@contextmanager
 def process(root, runtime, argv, service=None, data=b"", *, browser=False):
     name = "factory-" + uuid4().hex
     args = container_command(root, runtime.image, name, argv)
-    label = "software-factory.owner=" + uuid4().hex
-    args.insert(2, "--label=" + label)
     options = {
         "--cpus": runtime.cpus,
         "--memory": f"{runtime.memory_mb}m",
@@ -105,7 +60,7 @@ def process(root, runtime, argv, service=None, data=b"", *, browser=False):
         elif browser and part.startswith("--tmpfs=/tmp:"):
             args[i] = part.replace("32m", "192m")
     args[2:2] = [f"--env={key}={value}" for key, value in runtime.env.items()]
-    with terminate_cleanly(), TemporaryFile() as stream:
+    with owned_container(args, name), TemporaryFile() as stream:
         stream.write(data)
         stream.seek(0)
         proc = subprocess.Popen(
@@ -114,13 +69,10 @@ def process(root, runtime, argv, service=None, data=b"", *, browser=False):
         try:
             yield name, proc
         finally:
-            try:
+            with proc.stdout:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait(timeout=5)
-            finally:
-                with proc.stdout:
-                    remove_container(name, label)
 
 
 def execute(root, runtime, argv, service=None, data=b"", *, browser=False):

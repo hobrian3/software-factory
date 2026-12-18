@@ -55,7 +55,7 @@ Trust the local operator, Git administrative configuration, factory installation
 - A detached `git clone --no-local` keeps Git metadata independent. Allow disk space for repository history. Edits are limited to regular files without symlink traversal. The agent receives up to 256,000 bytes of source and may replace up to 128,000 bytes per proposal.
 - Codex runs separately in read-only mode with shell execution and hooks disabled. Failure feedback can include up to 4 KiB of diagnostics. Keep secrets out of source, test data, images and shared artifacts.
 - Candidate containers see only the disposable source tree mounted read-only at `/app`, with Git metadata masked. They receive no host credentials, Docker socket or external network. The factory never falls back to host execution.
-- Legacy containers use UID/GID 65534, a read-only root, dropped capabilities, no privilege escalation, one CPU, 512 MiB memory, 64 processes, 32 MiB temporary storage and 64 KiB combined output per invocation. A timeout kills the pytest process group and requests container removal. A daemon outage can prevent cleanup.
+- Legacy containers use UID/GID 65534, a read-only root, dropped capabilities, no privilege escalation, one CPU, 512 MiB memory, 64 processes, 32 MiB temporary storage and 64 KiB combined output per invocation. A timeout or SIGTERM stops the pytest process group. Legacy checks, imported verification and shared checks remove only containers matching the generated name and ownership label, using the immutable container ID. A daemon outage can prevent cleanup.
 
 ### Provider boundaries
 
@@ -151,6 +151,6 @@ The v1 USTAR archive contains a checksummed manifest, task, cumulative patch, ef
 
 Bundle replay runs imported pytest code in a restricted container separate from the candidate. The factory supplies the pytest libraries and forwards bounded JSON over standard streams. Each invocation gets a fresh candidate container. The image must provide a compatible `python` interpreter. The host verifier, controller and dependency fingerprints must match. An imported suite can misrepresent its own results, so review the criteria independently.
 
-The factory prepares the disposable controller and source mounts inside a private temporary directory, even under `umask 077`. The permission fix changed the broker fingerprint. Use the matching original installation for older bundles, or create a new bundle from compatible trusted local run state. Never edit recorded fingerprints.
+The factory prepares the disposable controller and source mounts inside a private temporary directory, even under `umask 077`. The permission and lifecycle fixes changed the broker and verifier fingerprints. Use the matching original installation for older bundles, or create a new bundle from compatible trusted local run state. Never edit recorded fingerprints.
 
 Limits are 4,096 artifacts, 64 MiB of source and inputs, a 2 MiB manifest, a 512 MiB image archive and 256 candidate calls per suite. Only regular files are supported. Allow additional disk space for Git reconstruction and unpacked Docker layers.

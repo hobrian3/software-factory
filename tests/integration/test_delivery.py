@@ -197,3 +197,53 @@ tests="acceptance.py"
         second["project_checks"][0]["exit_code"] == 0 and report["status"] == "passed"
     )
     assert json.loads(factory("metrics"))["scripted"]["repair_attempts"] == 1
+
+
+@pytest.mark.parametrize("stage", ["acceptance", "project", "bundle"])
+def test_legacy_termination(repo, tmp_path, stage):
+    import sys
+    import time
+
+    # The mount identifies only this test's disposable candidate container.
+    code = """
+from pathlib import Path
+import sys
+from software_factory import verification
+from software_factory.models import Check, Verification
+from software_factory.verification.sandbox import verify_import
+root = Path(sys.argv[1])
+stage = sys.argv[2]
+image = "python:3.12-slim"
+command = ["sleep", "10"]
+suite = root.parent / "test_case.py"
+suite.write_text("def test_case(execute): execute(None)\\n")
+spec = Verification(image=image,command=command,tests=suite.name)
+if stage == "project":
+    verification.project_check(root,image,Check(name="slow", command=command))
+elif stage == "bundle":
+    verify_import(root,spec,suite,image)
+else:
+    verification.verify(root,spec,suite,image,20)
+"""
+    with subprocess.Popen([sys.executable, "-c", code, str(repo), stage]) as proc:
+        try:
+            for _ in range(120):
+                identity = subprocess.check_output(
+                    ["docker", "ps", "-q", "--no-trunc", "--filter", f"volume={repo}"],
+                    text=True,
+                ).strip()
+                if identity:
+                    break
+                assert proc.poll() is None
+                time.sleep(0.1)
+            assert identity
+            proc.terminate()
+            proc.wait(timeout=15)
+            assert subprocess.run(
+                ["docker", "inspect", identity], capture_output=True
+            ).returncode
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            if identity:
+                subprocess.run(["docker", "rm", "-f", identity], capture_output=True)

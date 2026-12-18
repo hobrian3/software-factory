@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import selectors
 import signal
 import subprocess
@@ -9,12 +10,69 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from threading import current_thread, main_thread
 from uuid import uuid4
 
 import pytest
 
 from .models import Check, Verification
+
+
+@contextmanager
+def terminate_cleanly():
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    if current_thread() is not main_thread():
+        yield
+        return
+    previous = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def remove_container(name, label):
+    # The client can exit before the service. A name alone may be reused.
+    identity = subprocess.check_output(
+        [
+            "docker",
+            "container",
+            "ls",
+            "-aq",
+            "--no-trunc",
+            "--filter",
+            f"name=^/{name}$",
+            "--filter",
+            f"label={label}",
+        ],
+        timeout=5,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ).strip()
+    if not identity:
+        return
+    if not re.fullmatch("[0-9a-f]{64}", identity):
+        raise RuntimeError("Unexpected Docker container identity")
+    result = subprocess.run(
+        ["docker", "rm", "-f", identity], capture_output=True, timeout=10
+    )
+    if result.returncode and b"No such container" not in result.stderr:
+        raise RuntimeError("Failed to remove verification container " + identity)
+
+
+@contextmanager
+def owned_container(command, name):
+    label = "software-factory.owner=" + uuid4().hex
+    command.insert(2, "--label=" + label)
+    with terminate_cleanly():
+        try:
+            yield label
+        finally:
+            remove_container(name, label)
 
 
 def image_id(image: str) -> str:
@@ -50,12 +108,7 @@ def execute():
                 output = proc.stdout.read(65537)
                 if len(output) > 65536:
                     proc.kill()
-                    subprocess.run(
-                        ["docker", "rm", "-f", config["name"]],
-                        check=False,
-                        capture_output=True,
-                        timeout=10,
-                    )
+                    remove_container(config["name"], config["label"])
                     raise AssertionError("Candidate exceeded 64 KiB output limit")
                 code = proc.wait()
         if (
@@ -107,9 +160,15 @@ def project_check(root: Path, image: str, check: Check) -> dict:
     deadline = start + check.timeout_seconds
     output = bytearray()
     args = container_command(root, image, name, check.command)
-    with subprocess.Popen(
-        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-    ) as proc:
+    with (
+        owned_container(args, name),
+        subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        ) as proc,
+    ):
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(proc.stdout, selectors.EVENT_READ)
@@ -128,12 +187,6 @@ def project_check(root: Path, image: str, check: Check) -> dict:
             status = "passed" if code == 0 else "failed"
         except BaseException as exc:
             proc.kill()
-            subprocess.run(
-                ["docker", "rm", "-f", name],
-                check=False,
-                capture_output=True,
-                timeout=10,
-            )
             if not isinstance(exc, subprocess.TimeoutExpired):
                 raise
             status, code = "timeout", 124
@@ -173,7 +226,11 @@ def verify(
     name = "factory-" + uuid4().hex
     command = container_command(root, image, name, spec.command)
     start = time.monotonic()
-    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
+    with (
+        owned_container(command, name) as label,
+        tempfile.TemporaryDirectory() as tmp,
+        tempfile.TemporaryFile() as log,
+    ):
         error = Path(tmp) / "error"
         results = Path(tmp) / "results"
         executed = Path(tmp) / "executed"
@@ -185,6 +242,7 @@ def verify(
                     "command": command,
                     "error": str(error),
                     "name": name,
+                    "label": label,
                     "results": str(results),
                     "executed": str(executed),
                 }
@@ -219,13 +277,8 @@ def verify(
             try:
                 code = proc.wait(timeout=timeout)
             except BaseException as exc:
-                os.killpg(proc.pid, signal.SIGKILL)
-                subprocess.run(
-                    ["docker", "rm", "-f", name],
-                    check=False,
-                    capture_output=True,
-                    timeout=10,
-                )
+                with suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
                 if not isinstance(exc, subprocess.TimeoutExpired):
                     raise
                 code = 124

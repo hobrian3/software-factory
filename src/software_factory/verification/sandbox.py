@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..workspace import prepare_source
-from . import container_command, project_check
+from . import container_command, owned_container, project_check
 
 
 def invoke(command, data):
@@ -60,13 +60,16 @@ def acceptance(root, spec, suite, image):
     )
     candidate = container_command(root, image, name + "-case", spec.command)
     calls = 0
-    finished = False
-    with subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ) as proc:
+    with (
+        owned_container(command, name),
+        owned_container(candidate, name + "-case"),
+        subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as proc,
+    ):
         previous = signal.signal(signal.SIGALRM, expire)
         signal.alarm(spec.timeout_seconds)
         try:
@@ -97,7 +100,6 @@ def acceptance(root, spec, suite, image):
                 or (not code and "failed" in counts)
             ):
                 raise ValueError("Invalid isolated acceptance outcome")
-            finished = True
             return dict(
                 status="passed" if code == 0 else "failed",
                 exit_code=code,
@@ -108,12 +110,6 @@ def acceptance(root, spec, suite, image):
             signal.signal(signal.SIGALRM, previous)
             if proc.poll() is None:
                 proc.kill()
-            if not finished:
-                subprocess.run(
-                    ["docker", "rm", "-f", name, name + "-case"],
-                    capture_output=True,
-                    timeout=10,
-                )
 
 
 def verify_import(root, spec, suite, image):
