@@ -352,7 +352,7 @@ def verify(root, spec, inputs, folder, *, hints=None):
                         and job.cwd == "."
                     ):
                         hints[job.name] = pytest_hint(root, raw)
-                    files[job.name + ".log"] = diagnostics(raw)
+                    files[job.name + ".log"] = diagnostics(raw, job.command[0])
             if capability == "data":
                 data = spec.data
                 cases = json.loads((inputs / "cases.json").read_bytes())
@@ -388,7 +388,7 @@ def verify(root, spec, inputs, folder, *, hints=None):
             check_service()
     if service:
         reader.join(timeout=1)
-        files["application.log"] = diagnostics(bytes(logs))
+        files["application.log"] = diagnostics(bytes(logs), "application")
     failures = [c for c in checks if c["required"] and c["exit_code"]]
     evidence = {}
     if spec.retention == "always" or failures and spec.retention == "on-failure":
@@ -423,14 +423,27 @@ def diagnosis(check):
     return text
 
 
-def diagnostics(raw):
-    # Keep standard diagnostics, never copy arbitrary request payloads or headers.
-    return b"\n".join(
-        re.findall(
-            rb'HTTP/1\.[01]" [0-9]{3}|\b[0-9]+ (?:passed|failed|errors?|skipped)\b|\b[A-Z][A-Za-z]+Error\b|\b[A-Z]{1,4}[0-9]{3,4}\b',
-            raw,
-        )[:128]
+def diagnostics(raw, command=None):
+    # Parse only recognized records. Assertion operands can look like lint codes.
+    if command == "application":
+        return b"\n".join(re.findall(rb'HTTP/1\.[01]" [0-9]{3}', raw)[:128])
+    if command == "ruff":
+        return b"\n".join(re.findall(rb"(?m)^[A-Z]{1,4}[0-9]{3,4}(?= )", raw)[:128])
+
+    errors = re.findall(
+        rb"(?m)^(?:[^\n:]+\.py:[0-9]+: |E +)"
+        rb"(AssertionError|ImportError|ModuleNotFoundError|SyntaxError|TypeError|ValueError|RuntimeError)(?::|$)",
+        raw,
     )
+    summary = re.search(
+        rb"(?m)^(?:=+ )?([0-9][^\n]{0,256}) in [0-9.]+s(?: =+)?\s*\Z", raw
+    )
+    records = list(dict.fromkeys(errors))
+    if summary:
+        for field in summary[1].split(b", "):
+            if re.fullmatch(rb"[0-9]{1,9} (?:passed|failed|errors?|skipped)", field):
+                records.append(field)
+    return b"\n".join(records)
 
 
 def pytest_hint(root, raw):
@@ -447,15 +460,21 @@ def pytest_hint(root, raw):
     if not summary:
         return "Test details unavailable. Check collection and the image dependencies."
     counts = f"{int(summary[1])} failed, {int(summary[2] or 0)} passed"
-    # Only simple top-level tests. Discard parameters, tracebacks and assertion values.
+    # Only a single top-level failure. Never display the parameter ID.
     match = re.search(
-        rb"(?m)^FAILED ([a-zA-Z0-9_/-]{1,150}\.py)::(test_[a-zA-Z0-9_]{1,80})(?: - |$)",
+        rb"(?m)^FAILED ([a-zA-Z0-9_/-]{1,150}\.py)::(test_[a-zA-Z0-9_]{1,80})"
+        rb"(\[[^\x00-\x1f\x7f\[\]]{0,200}\])?(?: - |$)",
         raw,
     )
     fallback = f"{counts} · No validated assertion location. Inspect the project tests."
-    if not match:
+    if not match or summary[1] != b"1" or len(re.findall(rb"(?m)^FAILED ", raw)) != 1:
         return fallback
-    path, test = (part.decode() for part in match.groups())
+    if match[3]:
+        # Corroborate the parameterized node against pytest's failure heading.
+        node = re.escape(match[2] + match[3])
+        if not re.search(rb"(?m)^_+ " + node + rb" _+$", raw):
+            return fallback
+    path, test = match[1].decode(), match[2].decode()
     lines = re.findall(
         rb"(?m)^" + re.escape(match[1]) + rb":([1-9][0-9]{0,5}): AssertionError$",
         raw,

@@ -277,3 +277,54 @@ def test_src_layout_dependencies(factory, tmp_path, example):
     ready = json.loads(factory("doctor", *args))
     assert ready["verification_ready"] and "application dependencies" in ready["scope"]
     assert "Import failure" in factory("verify", *args, code=1)
+
+
+@pytest.mark.docker
+def test_parameterized_billing_diagnosis(factory, tmp_path):
+    repo = tmp_path / "billing"
+    package = repo / "src/billing"
+    package.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (repo / "tests").mkdir()
+    git(repo, "init")
+    (repo / "pyproject.toml").write_text("""[project]
+name = "billing"
+version = "1.0.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+""")
+    module = package / "pricing.py"
+    module.write_text("""def invoice_cents(unit_cents: int, quantity: int) -> int:
+    if min(unit_cents, quantity) < 0:
+        raise ValueError("negative input")
+    subtotal = unit_cents * quantity
+    return subtotal * 90 // 100 if quantity >= 10 else subtotal
+""")
+    (repo / "tests/test_pricing.py").write_text("""import pytest
+
+from billing.pricing import invoice_cents
+
+
+@pytest.mark.parametrize("quantity, expected", [(0, 0), (9, 900), (10, 900), (11, 990)])
+def test_bulk_discount(quantity, expected):
+    assert invoice_cents(100, quantity) == expected
+
+
+def test_negative():
+    with pytest.raises(ValueError):
+        invoice_cents(100, -1)
+""")
+    commit(repo, "Billing baseline")
+    factory("onboard", "--repo", repo, "--write")
+    commit(repo, "Billing checks")
+    args = ["verify", "--repo", repo]
+    assert "development passed" in factory(*args)
+    module.write_text(module.read_text().replace(">= 10", "> 10"))
+    failure = factory(*args, code=1)
+    assert (
+        "tests/test_pricing.py::test_bulk_discount at tests/test_pricing.py:8"
+        " — assertion failed (values hidden) · 1 failed, 4 passed" in failure
+    )
+    assert "10-900" not in failure and "1000 == 900" not in failure

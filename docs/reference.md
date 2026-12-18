@@ -49,7 +49,7 @@ factory doctor --repo "$target" --verification examples/events/verification.toml
 factory verify --repo "$target" --task examples/events/task.toml --json
 ```
 
-For a failed local pytest check, the terminal may show a repository test name, assertion location and counts. These hints are derived from bounded output and checked against the candidate. They cannot establish the cause or change the outcome. Parameterized tests, custom output, complex source layouts and private external checks may have no location. See [diagnose a failure](getting-started.md#4-break-the-boundary-and-fix-it).
+For a failed local pytest check, the terminal may show a repository test name, assertion location and counts. These hints are derived from bounded output and checked against the candidate. They cannot establish the cause or change the outcome. For a parameterized test, Factory checks the failure heading against the summary and omits the parameter ID. Multiple failures, custom output, complex source layouts and private external checks may have no location. The hint stays out of reports and provider feedback. Retained pytest logs contain only recognized error categories and test counts. Keep saved patches private because they may contain literal values from your edits. See [diagnose a failure](getting-started.md#4-break-the-boundary-and-fix-it).
 
 ## Task inputs
 

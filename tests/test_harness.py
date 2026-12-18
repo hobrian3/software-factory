@@ -859,7 +859,7 @@ def test_provider_receives_only_check_summary(
     from software_factory.agents import ScriptedAgent
 
     (repo / "test_private.py").write_text(
-        'def test_private():\n    assert "private-amount" == "other-amount"\n'
+        'def test_private():\n    assert "private-amount INV1234" == "other-amount INV5678"\n'
     )
     commit(repo)
     profile = tmp_path / "verification.toml"
@@ -896,8 +896,49 @@ command = ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
         code=1,
     )
     assert len(messages) == 2 and "pytest failed (exit 1)" in messages[1]
-    for secret in ("test_private", "private-amount", "other-amount"):
+    for secret in (
+        "test_private",
+        "private-amount",
+        "other-amount",
+        "INV1234",
+        "INV5678",
+    ):
         assert secret not in result + messages[1]
     assert (
         len(json.loads(factory("status", "--out", tmp_path / "private", "--json"))) == 1
     )
+
+
+@pytest.mark.docker
+def test_assertion_reference_retention(repo, factory, tmp_path):
+    (repo / "test_reference.py").write_text(
+        'def test_reference():\n    assert "INV1234" == "INV5678"\n'
+    )
+    factory("onboard", "--repo", repo, "--write")
+    commit(repo)
+    args = ["verify", "--repo", repo]
+    text = factory(*args, code=1)
+    assert "test_reference.py:2" in text
+    report = factory(*args, "--json", code=1)
+    key = json.loads(report)["run_id"]
+    replay = factory("replay", key, code=1)
+    assert json.loads(replay)["matches"]
+    state = tmp_path / "state"
+    log = state / key / "attempts/001/evidence/pytest.log"
+    assert b"1 failed" in log.read_bytes()
+    for token in ("INV1234", "INV5678"):
+        assert token not in text + report + replay
+        for path in state.rglob("*"):
+            if path.is_file():
+                assert token.encode() not in path.read_bytes()
+
+
+def test_diagnostic_record_context():
+    raw = (
+        b"E       assert 'F401' == 'ABC9876'\n"
+        b"tests/test_x.py:8: AssertionError\n"
+        b"FAILED tests/test_x.py::test_x[F401] - assert 'F401' == 'ABC9876'\n"
+        b"1 failed, 2 passed, 1 skipped in 0.01s\n"
+    )
+    assert harness.diagnostics(raw) == b"AssertionError\n1 failed\n2 passed\n1 skipped"
+    assert harness.diagnostics(b"F401 unused import\n", "ruff") == b"F401"
