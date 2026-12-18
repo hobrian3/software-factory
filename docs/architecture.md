@@ -121,6 +121,8 @@ Submission captures the commit and copies the task, profile and checks. The work
 
 ## Execution records
 
+SQLite is authoritative. Report publication is serialized with database writers. The next worker retries interrupted publications from the latest committed state.
+
 Each run retains `events.jsonl`, `report.json`, functional `baseline.json` and per-attempt diagnostics under `attempts/NNN/verification.json`. Patches are cumulative from the base commit. Review diagnostics for private data before sharing.
 
 `factory metrics` groups runs by `live`, `scripted`, `verification` and `unknown`. Legacy mock runs count as scripted. The separate `replay` group counts matches among completed comparisons, matching passes and unavailable attempts. A matching failure still counts as reproducible. Each generation group uses completed runs for success, failure and first-attempt success rates. Blocked frequency counts runs ever blocked, including resumed runs, divided by started runs. Repairs count completed attempts after the first. Duration sums recorded execution seconds across runs and resumes. Failure categories can overlap.

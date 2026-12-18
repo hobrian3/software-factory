@@ -303,3 +303,57 @@ def test_resume_rechecks_saved_candidate_without_regeneration(
     )
     assert len(after["agent_calls"]) == len(after["attempts"]) == 1
     assert len(seen) == 2 and seen[0] == seen[1]
+
+
+def test_report_publication_order(tmp_path, monkeypatch):
+    from software_factory import artifacts
+    from software_factory.artifacts import Run, connect
+
+    db = connect(tmp_path)
+    other = connect(tmp_path)
+    run = Run(tmp_path, db)
+    key = run.path.name
+    write = artifacts.write
+    other.execute("PRAGMA busy_timeout=0")
+
+    def pause(path, data):
+        if data["status"] == "queued":
+            import sqlite3
+
+            # A concurrent worker can see the row, but cannot overtake publication.
+            pending = Run.load(tmp_path, other, key)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                pending.save()
+        write(path, data)
+
+    monkeypatch.setattr(artifacts, "write", pause)
+    run.transition("queued")
+    Run.load(tmp_path, other, key).finish("passed")
+    assert json.loads((run.path / "report.json").read_text())["status"] == "passed"
+    with pytest.raises(RuntimeError, match="Stale"):
+        run.save()
+    assert Run.load(tmp_path, db, key).report["status"] == "passed"
+
+
+def test_failed_report_publication(tmp_path, monkeypatch):
+    from software_factory import artifacts
+    from software_factory.artifacts import Run, connect
+    from software_factory.execution.worker import drain
+
+    db = connect(tmp_path)
+    run = Run(tmp_path, db)
+    run.transition("running")
+
+    def unavailable(*_):
+        raise OSError("publication failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(artifacts, "write", unavailable)
+        with pytest.raises(OSError):
+            run.finish("passed")
+    drain(tmp_path, db)
+    assert (
+        json.loads((run.path / "report.json").read_text())
+        == Run.load(tmp_path, db, run.path.name).report
+        == run.report
+    )

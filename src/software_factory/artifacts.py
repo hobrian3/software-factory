@@ -22,7 +22,17 @@ def connect(out: Path):
     db.execute("""CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, status TEXT NOT NULL, report TEXT NOT NULL
     )""")
+    db.execute("CREATE TABLE IF NOT EXISTS pending_reports (id TEXT PRIMARY KEY)")
     return db
+
+
+def publish(out, db, key):
+    # Claim the pending publication under SQLite's writer lock. A crash or
+    # failed rename rolls back the claim, so the next worker can retry it.
+    with db:
+        if db.execute("DELETE FROM pending_reports WHERE id=?", (key,)).rowcount:
+            run = Run.load(out, db, key)
+            write(run.path / "report.json", run.report)
 
 
 def review_repairs(report):
@@ -49,6 +59,7 @@ def review_repairs(report):
 class Run:
     def __init__(self, out: Path, db=None, report=None):
         self.db = db
+        self._saved = None
         self.report = report or {
             "schema_version": 3,
             "run_id": uuid4().hex,
@@ -90,7 +101,9 @@ class Run:
         row = db.execute("SELECT report FROM tasks WHERE id=?", (run_id,)).fetchone()
         if not row:
             raise ValueError("Unknown run ID")
-        return cls(out, db, json.loads(row[0]))
+        run = cls(out, db, json.loads(row[0]))
+        run._saved = row[0]
+        return run
 
     def event(self, status, **details):
         with (self.path / "events.jsonl").open("a") as file:
@@ -99,14 +112,23 @@ class Run:
     def save(self):
         if self.report.get("reviews"):
             self.report["review_repairs"] = list(review_repairs(self.report))
-        if self.db is not None:
-            with self.db:
-                self.db.execute(
-                    """INSERT INTO tasks VALUES(?,?,?)
-                  ON CONFLICT(id) DO UPDATE SET status=excluded.status,report=excluded.report""",
-                    (self.path.name, self.report["status"], json.dumps(self.report)),
-                )
-        write(self.path / "report.json", self.report)
+        if self.db is None:
+            write(self.path / "report.json", self.report)
+            return
+        key = self.path.name
+        data = json.dumps(self.report)
+        with self.db:
+            changed = self.db.execute(
+                """INSERT INTO tasks VALUES(?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET status=excluded.status,report=excluded.report
+                   WHERE tasks.report=?""",
+                (key, self.report["status"], data, self._saved),
+            )
+            if not changed.rowcount:
+                raise RuntimeError("Stale run state")
+            self.db.execute("INSERT OR IGNORE INTO pending_reports VALUES(?)", (key,))
+        self._saved = data
+        publish(self.path.parent, self.db, key)
 
     def transition(self, status, **details):
         self.path.mkdir(mode=0o700, exist_ok=True)

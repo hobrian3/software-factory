@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from ..agents import LIVE_AGENTS, ScriptedAgent
-from ..artifacts import Run, now
+from ..artifacts import Run, now, publish
 from ..harness.config import error_message, parse, pin
 from ..models import Task
 from .runner import checked, deliver
@@ -73,6 +73,8 @@ def drain(
             if resume_id:
                 raise ValueError("Worker busy, retry resume after it exits") from None
             return
+        for (key,) in db.execute("SELECT id FROM pending_reports").fetchall():
+            publish(out, db, key)
         for (key,) in db.execute(
             "SELECT id FROM tasks WHERE status='running'"
         ).fetchall():
