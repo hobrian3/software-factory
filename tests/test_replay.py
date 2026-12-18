@@ -220,6 +220,11 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.5.0.dev0", "0.6.0"),
         ("0.5.0", "0.6.0"),
         ("0.6.0.dev0", "0.6.0"),
+        ("0.4.0.dev0", "0.6.1"),
+        ("0.5.0.dev0", "0.6.1"),
+        ("0.5.0", "0.6.1"),
+        ("0.6.0.dev0", "0.6.1"),
+        ("0.6.0", "0.6.1"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):
@@ -250,3 +255,13 @@ def test_local_timeout_replay(factory, repo, tmp_path):
     assert json.loads(factory("metrics"))["verification"]["completed"] == 1
     replayed = json.loads(factory("replay", result["run_id"], code=1))
     assert replayed["matches"] and replayed["replayed"]["status"] == "timeout"
+
+
+def test_python_patch_mismatch(factory, recorded, monkeypatch):
+    current = replay.platform.python_version()
+    other = "3.12.3" if current != "3.12.3" else "3.12.15"
+    monkeypatch.setattr(replay.platform, "python_version", lambda: other)
+    result = factory("replay", recorded.name, code=2)
+    assert f"Python expected {current}, detected {other}" in result
+    monkeypatch.setattr(replay.platform, "python_version", lambda: "private-value")
+    assert "private-value" not in factory("replay", recorded.name, code=2)

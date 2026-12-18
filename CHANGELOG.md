@@ -2,6 +2,14 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.6.1 — Offline Distribution and Upgrade Support
+
+**Pending engineering review.** [Release notes and upgrade guidance](.github/releases/v0.6.1.md)
+
+- Install, verify, upgrade and roll back from a self-contained wheel archive on Apple Silicon or Linux x86_64 with CPython 3.12.
+- Check GitHub or an internal release source for newer offline archives. Automatic discovery is opt-in. Upgrades require authorization.
+- Preserve user state and existing skills during upgrades. Keep compatible v0.6.0 replay checks.
+
 ## v0.6.0 — Independent Review and Bounded Repair
 
 [GitHub release](https://github.com/hobrian3/software-factory/releases/tag/v0.6.0) · [Release notes and upgrade guidance](.github/releases/v0.6.0.md)

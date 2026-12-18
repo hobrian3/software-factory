@@ -1,8 +1,10 @@
 import fcntl
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
+import sys
 import tarfile
 import tomllib
 from contextlib import closing, contextmanager
@@ -13,6 +15,7 @@ from uuid import uuid4
 
 import typer
 
+from . import distribution, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Run, connect, now, write
@@ -40,6 +43,7 @@ from .workspace import git, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
+app.command()(updates.update)
 evaluations = typer.Typer(
     help="Measure review quality against isolated reference cases."
 )
@@ -61,8 +65,18 @@ Output = Annotated[
 
 
 @app.callback()
-def factory():
+def factory(ctx: typer.Context):
     """Generate and independently verify a local Git patch."""
+    if ctx.invoked_subcommand != "update":
+        prefix = Path(sys.prefix)
+        if (prefix / "uv-receipt.toml").is_file():
+            try:
+                ctx.with_resource(
+                    distribution.tool_lock(prefix.parent, exclusive=False)
+                )
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc)) from exc
+        updates.notify()
 
 
 def show_review(entry, decision=None):
@@ -693,6 +707,14 @@ def onboard(
                 project_checks(repo) if config.exists() else info["suggested_checks"]
             )
             info["commands"] = {name: PRESETS[name] for name in checks}
+        if not info.get("capabilities") and not info["commands"]:
+            info["limitations"].append(
+                "No checks selected. Choose reviewed Python presets or a versioned harness before committing. An empty list cannot verify changes."
+            )
+        elif write:
+            info["next_step"] = (
+                "Review and commit .factory/config.toml, then run factory doctor --repo ."
+            )
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise typer.BadParameter(error_message(exc)) from exc
@@ -728,6 +750,7 @@ def verify(
         raise typer.BadParameter("Keep state outside the repository")
     with operation("Verification", as_json=as_json), closing(connect(out)) as db:
         base = revision(repo)
+        hints = {}
         try:
             run = local(
                 out,
@@ -737,6 +760,7 @@ def verify(
                 task,
                 verification or (task.parent / "verification.toml" if task else None),
                 capability,
+                hints=None if as_json else hints,
             )
         except HiddenEdit as exc:
             typer.echo(str(exc), err=True)
@@ -744,20 +768,31 @@ def verify(
                 typer.echo(json.dumps({"status": "failed", "error": str(exc)}))
             raise typer.Exit(1) from exc
         result = run.report["attempts"][0]
+        out_arg = (
+            ""
+            if out == Path(os.getenv("FACTORY_HOME", DEFAULT)).resolve()
+            else f" --out {shlex.quote(str(out))}"
+        )
         rerun = f"factory replay {run.path.name}"
         if as_json:
             typer.echo(
                 json.dumps({**run.report, "artifacts": str(run.path), "rerun": rerun})
             )
         else:
-            if result.get("feedback"):
-                typer.echo(result["feedback"])
-            for check in result.get("project_checks", []):
-                typer.echo(
-                    f"{check['name']} {check['status']} (exit {check['exit_code']})"
-                )
+            from .harness import diagnosis
+
+            checks = result.get("project_checks", [])
+            feedback = result.get("feedback")
+            if feedback and (not checks or checks[0]["name"] == "application"):
+                typer.echo(feedback)
+            for check in checks:
+                typer.echo(diagnosis(check))
+                if hint := hints.get(check["name"]):
+                    typer.echo(f"  {hint}")
+            if result["status"] != "passed":
+                typer.echo(f"factory inspect {run.path.name}{out_arg}")
             typer.echo(
-                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}"
+                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}{out_arg}"
             )
         if result["status"] != "passed":
             raise typer.Exit(1)
@@ -765,19 +800,82 @@ def verify(
 
 @app.command()
 def doctor(repo: Path = Path("."), verification: Path | None = None):
-    """Check Git, local images and optional Chromium launch without a model."""
+    """Check verification prerequisites. Run verify to test application dependencies."""
     from .harness import browser_check
     from .harness.config import resolve
     from .harness.local import policy
     from .verification import image_id
+    from .workspace import snapshot
 
     repo = repo.resolve()
-    with operation("Doctor"):
-        data = {"head": revision(repo)}
-        subprocess.run(["docker", "info"], capture_output=True, timeout=10, check=True)
-        if verification or (repo / ".factory/config.toml").exists():
-            path, _, spec = policy(repo, verification, None)
-            inputs(path, spec, repo, development=not verification)
+    issues = []
+    data = dict(
+        head=None,
+        docker="unavailable",
+        configuration="unchecked",
+        issues=issues,
+        scope="Prerequisites only. Run factory verify to test application dependencies.",
+    )
+    try:
+        data["head"] = revision(repo)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        issues.append("Install Git and select a repository root with a committed HEAD.")
+
+    try:
+        engine = subprocess.check_output(
+            ["docker", "info", "--format", "{{.OSType}} {{.CgroupVersion}}"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        ).strip()
+        data["docker"] = "ready" if engine == "linux 2" else "unsupported"
+        if data["docker"] == "unsupported":
+            issues.append("Use a Linux Docker engine with cgroup v2.")
+    except (OSError, subprocess.SubprocessError):
+        issues.append(
+            "Install or start Docker and check daemon permissions with docker info."
+        )
+    data["environment_ready"] = bool(data["head"]) and data["docker"] == "ready"
+
+    if data["head"]:
+        try:
+            if git(
+                repo, "status", "--porcelain", "--untracked-files=all", "--", ".factory"
+            ):
+                data["configuration"] = "uncommitted"
+                raise ValueError(
+                    "Review and commit or revert changes under .factory before verifying."
+                )
+            if verification and verification.resolve().is_relative_to(repo):
+                raise ValueError(
+                    "Keep the trusted --verification profile outside the target repository."
+                )
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp) / "source"
+                snapshot(repo, root, data["head"])
+                if not verification and not (root / ".factory/config.toml").exists():
+                    data["configuration"] = "missing"
+                    raise ValueError(
+                        "Run factory onboard --repo . --write, review checks and commit .factory/config.toml, or supply an external --verification PATH."
+                    )
+                path, _, spec = policy(root, verification, None)
+                inputs(
+                    path,
+                    spec,
+                    repo if verification else root,
+                    development=not verification,
+                )
+            data["configuration"] = "external" if verification else "committed"
+            data["capabilities"] = (
+                spec.capabilities if isinstance(spec, Harness) else ["legacy"]
+            )
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            if data["configuration"] == "unchecked":
+                data["configuration"] = "invalid"
+            issues.append(error_message(exc)[:500])
+
+    if not issues:
+        try:
             if isinstance(spec, Harness):
                 data["images"] = {}
                 resolve(spec, data["images"])
@@ -785,4 +883,11 @@ def doctor(repo: Path = Path("."), verification: Path | None = None):
                     data["browser"] = browser_check(spec, None)
             else:
                 data["image"] = image_id(spec.image)
-        typer.echo(json.dumps(data))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            issues.append(
+                f"{error_message(exc)[:500]}. Build or load the trusted images and check their dependencies."
+            )
+    data["verification_ready"] = not issues
+    typer.echo(json.dumps(data, indent=2))
+    if issues:
+        raise typer.Exit(2)

@@ -13,6 +13,7 @@ GUIDES = [
     for pattern in (
         "*.md",
         "docs/*.md",
+        "scripts/offline/*.md",
         "examples/*/*.md",
         ".agents/skills/*/SKILL.md",
         ".github/releases/*.md",
@@ -41,7 +42,7 @@ def test_factory_command_examples():
     cli = get_command(app)
     for guide in GUIDES:
         text = guide.read_text().replace("\\\n", " ")
-        for example in re.findall(r"(?:^|`)factory ([^\n`|]+)", text, re.M):
+        for example in re.findall(r"(?:^|`|\$\()factory ([^\n`|]+)", text, re.M):
             words = example.split()
             command = cli
             while (
@@ -59,3 +60,79 @@ def test_factory_command_examples():
                 guide,
                 example,
             )
+
+
+def test_published_installation_and_profile_links():
+    reference = (ROOT / "docs/reference.md").read_text()
+    published = reference.split("### Published v0.6.0 installer")[1].split("### ")[0]
+    base = "https://github.com/hobrian3/software-factory/releases/download/v0.6.0/"
+    archive = "software-factory-0.6.0-offline-macos-arm64.tar.gz"
+    assert base + archive in published and f"archive={archive}" in published
+    assert base + "SHA256SUMS" in published
+    assert (
+        "uv tool install " + base + "software_factory-0.6.0-py3-none-any.whl"
+        in published
+    )
+    assert "\n./install.sh\n" in published and "./install.sh --" not in published
+    for profile in ("events/data.toml", "annotations/verification.toml"):
+        assert f"](../examples/{profile})" in reference
+
+
+def test_documented_example_files():
+    for guide in GUIDES:
+        for path in re.findall(r"(?<![\w/])examples/[\w./-]+", guide.read_text()):
+            if "/.demo" not in path:
+                assert (ROOT / path.rstrip(".")).exists(), (guide, path)
+
+
+def test_reusable_demo(tmp_path):
+    import shutil
+    import subprocess
+
+    for name in ("events", "annotations"):
+        base = ROOT / "examples" / name
+        sample = tmp_path / name
+        shutil.copytree(base / "repo", sample / "repo")
+        setup = sample / "setup.sh"
+        shutil.copy(base / "setup.sh", setup)
+        subprocess.run(["sh", setup], check=True)
+        subprocess.run(["sh", setup], check=True)
+        demo = sample / ".demo"
+        edit = demo / "untracked"
+        edit.write_text("local work")
+        assert subprocess.run(["sh", setup]).returncode == 1
+        assert edit.read_text() == "local work"
+        demo.rename(sample / "original")
+        demo.symlink_to("original")
+        assert subprocess.run(["sh", setup]).returncode == 1
+
+
+def test_install_choices_and_offline_transfer():
+    readme = (ROOT / "README.md").read_text()
+    for choice in (
+        "v0.6.0 wheel",
+        "v0.6.0 offline CLI",
+        "v0.6.1 checkout",
+        "v0.6.1 offline candidates",
+    ):
+        assert choice in readme
+    reference = (ROOT / "docs/reference.md").read_text()
+    procedure = reference.split("## Offline verification")[1].split(
+        "## Offline installation"
+    )[0]
+    steps = [
+        "sh examples/python/build-image.sh",
+        "sh examples/invoices/build-image.sh",
+        "docker image save",
+        "sha256sum check-images.tar >",
+        "sha256sum -c check-images.tar.sha256 && docker image load",
+        "factory doctor --repo .",
+        "factory verify --repo .",
+    ]
+    positions = [procedure.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert (
+        "python:3.12-slim software-factory-python:local invoices-check:local"
+        in procedure
+    )
+    assert 'factory status --out "$state"' in reference

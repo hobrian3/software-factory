@@ -222,7 +222,7 @@ def browser_check(spec, inputs, service=None):
         return result, files
 
 
-def verify_candidate(root, spec, tests, folder, image):
+def verify_candidate(root, spec, tests, folder, image, *, hints=None):
     """Use the same candidate checks for delivery, local verification and replay."""
     if isinstance(spec, Verification):
         suite = root.parent / "test_acceptance.py"
@@ -230,7 +230,7 @@ def verify_candidate(root, spec, tests, folder, image):
         return verification.verify_candidate(root, spec, suite, image)
     start = time.monotonic()
     try:
-        return verify(root, spec, tests.parent, folder)
+        return verify(root, spec, tests.parent, folder, hints=hints)
     except ApplicationFailure as exc:
         return dict(
             status="failed",
@@ -243,7 +243,7 @@ def verify_candidate(root, spec, tests, folder, image):
         )
 
 
-def verify(root, spec, inputs, folder):
+def verify(root, spec, inputs, folder, *, hints=None):
     started = time.monotonic()
     checks = []
     files = {}
@@ -342,7 +342,17 @@ def verify(root, spec, inputs, folder):
                     if verification.docker_failed(code, raw, required=job.required):
                         raise RuntimeError("Docker failed during command " + job.name)
                     add(job.name, code, start, job.required)
-                    files[job.name + ".log"] = diagnostics(raw)
+                    if (
+                        hints is not None
+                        and code
+                        and (
+                            job.command[:3] == ["python", "-m", "pytest"]
+                            or job.command[0] == "pytest"
+                        )
+                        and job.cwd == "."
+                    ):
+                        hints[job.name] = pytest_hint(root, raw)
+                    files[job.name + ".log"] = diagnostics(raw, job.command[0])
             if capability == "data":
                 data = spec.data
                 cases = json.loads((inputs / "cases.json").read_bytes())
@@ -378,7 +388,7 @@ def verify(root, spec, inputs, folder):
             check_service()
     if service:
         reader.join(timeout=1)
-        files["application.log"] = diagnostics(bytes(logs))
+        files["application.log"] = diagnostics(bytes(logs), "application")
     failures = [c for c in checks if c["required"] and c["exit_code"]]
     evidence = {}
     if spec.retention == "always" or failures and spec.retention == "on-failure":
@@ -400,6 +410,8 @@ def verify(root, spec, inputs, folder):
 
 def diagnosis(check):
     text = f"{check['name']} {check['status']} (exit {check['exit_code']})"
+    if not check["exit_code"]:
+        return text
     if check["name"] == "data":
         return text + " — check the JSON response and exit status"
     if check["name"] == "browser":
@@ -411,11 +423,83 @@ def diagnosis(check):
     return text
 
 
-def diagnostics(raw):
-    # Keep standard diagnostics, never copy arbitrary request payloads or headers.
-    return b"\n".join(
-        re.findall(
-            rb'HTTP/1\.[01]" [0-9]{3}|\b[0-9]+ (?:passed|failed|errors?|skipped)\b|\b[A-Z][A-Za-z]+Error\b|\b[A-Z]{1,4}[0-9]{3,4}\b',
-            raw,
-        )[:128]
+def diagnostics(raw, command=None):
+    # Parse only recognized records. Assertion operands can look like lint codes.
+    if command == "application":
+        return b"\n".join(re.findall(rb'HTTP/1\.[01]" [0-9]{3}', raw)[:128])
+    if command == "ruff":
+        return b"\n".join(re.findall(rb"(?m)^[A-Z]{1,4}[0-9]{3,4}(?= )", raw)[:128])
+
+    errors = re.findall(
+        rb"(?m)^(?:[^\n:]+\.py:[0-9]+: |E +)"
+        rb"(AssertionError|ImportError|ModuleNotFoundError|SyntaxError|TypeError|ValueError|RuntimeError)(?::|$)",
+        raw,
     )
+    summary = re.search(
+        rb"(?m)^(?:=+ )?([0-9][^\n]{0,256}) in [0-9.]+s(?: =+)?\s*\Z", raw
+    )
+    records = list(dict.fromkeys(errors))
+    if summary:
+        for field in summary[1].split(b", "):
+            if re.fullmatch(rb"[0-9]{1,9} (?:passed|failed|errors?|skipped)", field):
+                records.append(field)
+    return b"\n".join(records)
+
+
+def pytest_hint(root, raw):
+    """Human-only hints. Never use process text as feedback or verification authority."""
+    from ..replay.bundle import scan
+    from ..workspace import safe_file
+
+    if re.search(rb"(?m)^E +ModuleNotFoundError:", raw):
+        return "Import failure. Check the image dependencies and Python path."
+    summary = re.search(
+        rb"(?m)^([1-9][0-9]{0,4}) failed(?:, ([1-9][0-9]{0,4}) passed)? in [0-9.]+s\s*\Z",
+        raw,
+    )
+    if not summary:
+        return "Test details unavailable. Check collection and the image dependencies."
+    counts = f"{int(summary[1])} failed, {int(summary[2] or 0)} passed"
+    # Only a single top-level failure. Never display the parameter ID.
+    match = re.search(
+        rb"(?m)^FAILED ([a-zA-Z0-9_/-]{1,150}\.py)::(test_[a-zA-Z0-9_]{1,80})"
+        rb"(\[[^\x00-\x1f\x7f\[\]]{0,200}\])?(?: - |$)",
+        raw,
+    )
+    fallback = f"{counts} · No validated assertion location. Inspect the project tests."
+    if not match or summary[1] != b"1" or len(re.findall(rb"(?m)^FAILED ", raw)) != 1:
+        return fallback
+    if match[3]:
+        # Corroborate the parameterized node against pytest's failure heading.
+        node = re.escape(match[2] + match[3])
+        if not re.search(rb"(?m)^_+ " + node + rb" _+$", raw):
+            return fallback
+    path, test = match[1].decode(), match[2].decode()
+    lines = re.findall(
+        rb"(?m)^" + re.escape(match[1]) + rb":([1-9][0-9]{0,5}): AssertionError$",
+        raw,
+    )
+    if len(lines) != 1 or not all(path.split("/")):
+        return fallback
+    number = int(lines[0])
+    try:
+        scan(match[0])
+        source = safe_file(root, path)
+        if source.stat().st_size > 256_000:
+            return fallback
+        code = source.read_bytes().splitlines()[:number]
+    except (OSError, ValueError, RuntimeError):
+        return fallback
+    if len(code) != number or not code[-1].startswith(b"    assert "):
+        return fallback
+    owner = next(
+        (
+            line
+            for line in reversed(code)
+            if line and not line.startswith((b" ", b"\t"))
+        ),
+        b"",
+    )
+    if not owner.startswith(b"def " + match[2] + b"("):
+        return fallback
+    return f"{path}::{test} at {path}:{number} — assertion failed (values hidden) · {counts}"

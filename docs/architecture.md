@@ -101,9 +101,9 @@ Each run keeps events, a report, and per-attempt diagnostics. Functional runs al
 
 `factory replay RUN_ID` reconstructs the saved candidate and repeats its checks. It skips generation, repair, the baseline, and model review. A repeated failure can be reproducible and still return a failing exit code.
 
-Keep the original repository path and reachable commit, saved state, matching verifier and dependencies, and cached images. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
+Keep the original repository path and reachable commit, saved state, matching Python patch version, platform, Git, verifier and dependencies, and cached image IDs. Versioned profiles also pin the harness source fingerprint. A change to that fingerprint requires the original Factory build for that replay. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
 
-Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
+For a delivery with independent review probes, replay also runs the retained checks bound to the recorded attempt. It verifies each linked manifest digest, records the comparison in `review_checks` and includes the result in `matches`. Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
 ## Execution bundles
 
@@ -124,3 +124,24 @@ The benchmark compares one-shot proposals, repair, and optional review under the
 ## Upgrade and rollback
 
 Replay depends on the original verifier and environment. Preserve the matching installation and state together. Follow the [upgrade checklist](reference.md#upgrades-and-rollback) before restarting workers.
+
+Release preparation exports the locked, non-development dependency graph. Native
+runners select hash-checked binary wheels and reuse the audited standard wheel,
+including its skills. The versioned manifest identifies the package, release,
+Python ABI, platform, lock digest, skill names and wheel hashes. Dependencies never
+come from a package index during installation or upgrade.
+
+The updater handles discovery, consent and archive verification separately from
+execution. The optional detached check caches only a version and timestamp per
+source in the user cache. It has no publication or installation role. The CLI and
+the standalone installer share the same standard-library installation code.
+
+Managed commands hold a shared lock in the uv tools directory. Updates require
+exclusive access and check older worker and verification locks. The installer
+records a pending change, moves the existing tool aside, installs at its original
+path and checks dependencies, CLI startup and skills. Keeping the original path
+preserves skill links and executable paths. On success the pending environment
+becomes the one rollback copy beside the uv tools directory (by default
+`.tools-software-factory-offline`). Failure restores the old tool. A subsequent installer invocation
+recovers an interrupted transaction. No migration touches the execution database,
+verification evidence, project configuration or provider settings.
