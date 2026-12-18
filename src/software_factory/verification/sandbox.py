@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..workspace import prepare_source
-from . import container_command, owned_container, project_check, startup_failed
+from . import container_command, docker_failed, owned_container, project_check
 
 
 def invoke(command, data):
@@ -24,8 +24,8 @@ def invoke(command, data):
             if len(raw) > 65536:
                 raise ValueError("Candidate exceeded output limit")
             code = proc.wait()
-            if startup_failed(code, raw):
-                raise RuntimeError("Docker candidate failed to start")
+            if docker_failed(code, raw):
+                raise RuntimeError("Docker failed during candidate verification")
             try:
                 return {"ok": code == 0, "value": json.loads(raw)}
             except (ValueError, UnicodeError):

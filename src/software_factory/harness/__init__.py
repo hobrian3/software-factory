@@ -268,6 +268,8 @@ def verify(root, spec, inputs, folder):
 
             def check_service():
                 if proc.poll() is not None:
+                    if proc.returncode < 0:
+                        raise RuntimeError("Docker application client interrupted")
                     if proc.returncode in (125, 126, 127):
                         raise RuntimeError(
                             "Cannot start application container. Check the image and command"
@@ -300,16 +302,20 @@ def verify(root, spec, inputs, folder):
                 time.sleep(0.1)
             else:
                 raise RuntimeError("Application startup timeout")
-            if not spec.browser:
-                browser_check(spec, inputs, service)
-        for capability in spec.capabilities:
-            start = time.monotonic()
-            if capability == "browser":
+
+            def check_browser():
                 try:
-                    result, media = browser_check(spec, inputs, service)
+                    return browser_check(spec, inputs, service)
                 except RuntimeError:
                     check_service()
                     raise
+
+            if not spec.browser:
+                check_browser()
+        for capability in spec.capabilities:
+            start = time.monotonic()
+            if capability == "browser":
+                result, media = check_browser()
                 files.update(media)
                 details["browser"] = result["identity"]
                 details["signals"] = result["signals"]
@@ -325,8 +331,8 @@ def verify(root, spec, inputs, folder):
                     code, raw = execute(
                         root, job, job.command, service if job.service else None
                     )
-                    if job.required and verification.startup_failed(code, raw):
-                        raise RuntimeError("Docker could not start command " + job.name)
+                    if verification.docker_failed(code, raw, required=job.required):
+                        raise RuntimeError("Docker failed during command " + job.name)
                     add(job.name, code, start, job.required)
                     files[job.name + ".log"] = diagnostics(raw)
             if capability == "data":
@@ -344,8 +350,8 @@ def verify(root, spec, inputs, folder):
                         data.command,
                         data=json.dumps(case["input"]).encode(),
                     )
-                    if verification.startup_failed(code, raw):
-                        raise RuntimeError("Docker could not start data check")
+                    if verification.docker_failed(code, raw):
+                        raise RuntimeError("Docker failed during data check")
                     try:
                         if code or json.dumps(
                             json.loads(raw), sort_keys=True

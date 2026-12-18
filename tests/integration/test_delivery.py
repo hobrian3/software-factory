@@ -247,3 +247,127 @@ else:
                 proc.kill()
             if identity:
                 subprocess.run(["docker", "rm", "-f", identity], capture_output=True)
+
+
+def interrupt_run(tmp_path, monkeypatch, first):
+    import shutil
+
+    # Interrupt exactly one docker run, leaving image lookup and cleanup intact.
+    docker = tmp_path / "docker"
+    if first:
+        (tmp_path / "armed").touch()
+    docker.write_text(f"""#!/bin/sh
+if [ "$1" = run ]; then
+    if [ -f '{tmp_path}/armed' ] && mkdir '{tmp_path}/interrupted' 2>/dev/null; then
+        kill -TERM $$
+    fi
+    touch '{tmp_path}/armed'
+fi
+exec '{shutil.which("docker")}' "$@"
+""")
+    docker.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+
+
+@pytest.mark.parametrize("profile", ["legacy", "data"])
+@pytest.mark.parametrize("stage", ["baseline", "candidate"])
+def test_interrupted_docker_client(
+    factory, repo, example, tmp_path, monkeypatch, profile, stage
+):
+    sample = [] if stage == "baseline" else [None]
+    spec = tmp_path / "verification.toml"
+    if profile == "data":
+        spec.write_text("""version=1
+[harness]
+capabilities=["data"]
+[harness.data]
+image="python:3.12-slim"
+command=["python","processor.py"]
+cases="cases.json"
+""")
+        (tmp_path / "cases.json").write_text(
+            json.dumps([{"input": sample, "expected": []}])
+        )
+    else:
+        spec.write_text("""image="python:3.12-slim"
+command=["python","processor.py"]
+tests="acceptance.py"
+""")
+        (tmp_path / "acceptance.py").write_text(
+            f"def test_case(execute): assert execute({sample}) == []\n"
+        )
+    (tmp_path / "1.json").write_bytes((example / "fixtures/2.json").read_bytes())
+    with monkeypatch.context() as m:
+        interrupt_run(tmp_path, m, first=stage == "baseline")
+        key = factory(
+            "run",
+            "--demo",
+            "--repo",
+            repo,
+            "--task",
+            example / "task.toml",
+            "--verification",
+            spec,
+            "--fixtures",
+            tmp_path,
+            "--max-retries",
+            0,
+            code=3,
+        ).split()[1]
+    blocked = json.loads(factory("inspect", key))
+    assert blocked["status"] == "blocked" and blocked["attempts"] == []
+    if stage == "baseline":
+        assert "baseline" not in blocked and not blocked.get("agent_calls")
+        factory("resume", key, code=1)
+        final = json.loads(factory("inspect", key))
+        assert final["baseline"]["status"] == "passed" and not final.get("agent_calls")
+        assert final["status"] == "failed"
+    else:
+        assert blocked["baseline"]["status"] == "failed"
+        factory("resume", key)
+        final = json.loads(factory("inspect", key))
+        assert final["status"] == "passed" and len(final["agent_calls"]) == 1
+        assert final["patch_sha256"] == blocked["patch_sha256"]
+        assert len(final["attempts"]) == 1
+
+
+@pytest.mark.parametrize("kind", ["project", "optional", "imported", "service"])
+def test_interrupted_check_is_infrastructure(repo, tmp_path, monkeypatch, kind):
+    from software_factory import harness, verification
+    from software_factory.harness.config import Harness
+    from software_factory.models import Check
+    from software_factory.verification import sandbox
+
+    interrupt_run(tmp_path, monkeypatch, first=True)
+    image = "python:3.12-slim"
+    with pytest.raises(RuntimeError, match="Docker"):
+        if kind == "project":
+            verification.project_check(
+                repo, image, Check(name="check", command=["true"])
+            )
+        elif kind == "imported":
+            sandbox.invoke(
+                ["docker", "run", "--rm", "--network=none", image, "cat"], []
+            )
+        elif kind == "optional":
+            spec = Harness(
+                capabilities=["commands"],
+                commands=[
+                    dict(image=image, name="extra", command=["true"], required=False),
+                    dict(image=image, name="required", command=["true"]),
+                ],
+            )
+            harness.verify(repo, spec, tmp_path, tmp_path)
+        else:
+            spec = Harness(
+                capabilities=["commands"],
+                application=dict(
+                    image=image, start=["false"], ready_url="http://127.0.0.1:8000"
+                ),
+                commands=[
+                    dict(image=image, name="service", command=["true"], service=True)
+                ],
+            )
+            harness.verify_candidate(
+                repo, spec, tmp_path / "acceptance.py", tmp_path, image
+            )

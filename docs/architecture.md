@@ -118,7 +118,7 @@ SQLite is authoritative for status. A Linux file lock serializes workers without
 Submission captures the commit and copies the task, profile and checks. The worker checks their hashes and pins the local image ID. Preserve the original commit and image for resume. Scripted fixtures are read on demand so missing proposals can be supplied later.
 
 - Invalid proposals, failed checks and attempt timeouts consume the retry budget (`--max-retries`, default 2, range 0–10). Repeating a failed patch or exhausting attempts ends the run.
-- Required checks that fail to start with Docker runtime diagnostics, missing prerequisites, agent process errors and execution deadlines block the run and release the worker. Resume checks the saved patch digest and retries interrupted verification before requesting another proposal. An unfinished model call may run again.
+- A signal that terminates the Docker client blocks verification and cannot establish a failing baseline. Required checks that fail to start with Docker runtime diagnostics, missing prerequisites, agent process errors and execution deadlines block the run and release the worker. Resume checks the saved patch digest and retries interrupted verification before requesting another proposal. An unfinished model call may run again.
 - Resume renews the execution deadline (`--timeout`, default 900 seconds) and preserves the attempt limit. Agent calls default to 300 seconds (`--agent-timeout`). Legacy suites default to 60 seconds. Shared runtimes default to 30 seconds each (`timeout_seconds`). Cleanup can extend beyond the deadline.
 
 ## Execution records

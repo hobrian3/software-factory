@@ -78,7 +78,12 @@ def owned_container(command, name):
             remove_container(name, label)
 
 
-def startup_failed(code, output):
+def docker_failed(code, output, *, required=True):
+    # A negative return code identifies a signal to the host client, not an application exit.
+    if code < 0:
+        return True
+    if not required:
+        return False
     # Programs may also exit 125–127. Require a Docker diagnostic as well.
     return code in (125, 126, 127) and output.startswith(
         (
@@ -127,7 +132,7 @@ def execute():
                     Path(config["executed"]).touch()
                     raise AssertionError("Candidate exceeded 64 KiB output limit")
                 code = proc.wait()
-        if startup_failed(code, output):
+        if docker_failed(code, output):
             Path(config["error"]).write_text("Docker run failed")
         Path(config["executed"]).touch()
         assert code == 0, output[-2000:]
@@ -195,8 +200,8 @@ def project_check(root: Path, image: str, check: Check) -> dict:
                     output.extend(chunk)
                     del output[:-4096]
             code = proc.wait(timeout=max(0, deadline - time.monotonic()))
-            if startup_failed(code, output):
-                raise RuntimeError("Docker could not start project check " + check.name)
+            if docker_failed(code, output):
+                raise RuntimeError("Docker failed during project check " + check.name)
             status = "passed" if code == 0 else "failed"
         except BaseException as exc:
             proc.kill()
