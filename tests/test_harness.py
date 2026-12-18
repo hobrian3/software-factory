@@ -801,3 +801,103 @@ def test_running_application_output_is_not_a_docker_diagnostic(repo, tmp_path):
     ).harness
     with pytest.raises(harness.ApplicationFailure, match="Application exited"):
         harness.verify(repo, spec, tmp_path, tmp_path)
+
+
+def test_private_hint_validation(tmp_path):
+    source = tmp_path / "test_local.py"
+    source.write_text("def test_local():\n    assert 0\n")
+    raw = b"test_local.py:2: AssertionError\nFAILED test_local.py::test_local - assert private\n1 failed in 0.02s\n"
+    assert "test_local.py:2" in harness.pytest_hint(tmp_path, raw)
+    for bad in [
+        raw.replace(b"test_local.py", b"../test_local.py"),
+        raw.replace(b"test_local.py", b"/test_local.py"),
+        raw.replace(b":2:", b":1:"),
+        raw.replace(b"::test_local", b"::test_forged"),
+        raw.replace(b"::test_local", b"::test_local[private]"),
+        raw.replace(b"::test_local", b"::test_local\x1b[m"),
+        b"private" * 30000,
+    ]:
+        hint = harness.pytest_hint(tmp_path, bad)
+        assert "private" not in hint and "::" not in hint and len(hint) < 120
+    source.rename(tmp_path / "real.py")
+    source.symlink_to("real.py")
+    assert "::" not in harness.pytest_hint(tmp_path, raw)
+
+
+@pytest.mark.docker
+def test_diagnostic_boundaries(repo, factory, tmp_path):
+    suite = repo / "test_private.py"
+    suite.write_text(
+        'def test_private():\n    print("access_token=" + "canary-value")\n    assert "private-amount" == "other-amount"\n'
+    )
+    factory("onboard", "--repo", repo, "--write")
+    commit(repo)
+    args = ["verify", "--repo", repo]
+    text = factory(*args, code=1)
+    assert "test_private.py:3" in text
+    output = factory(*args, "--json", code=1)
+    key = json.loads(output)["run_id"]
+    replay = factory("replay", key, code=1)
+    archive = tmp_path / "local.tar"
+    assert "private" in factory("bundle", "create", key, "--output", archive, code=2)
+    assert not archive.exists()
+    external = tmp_path / "verification.toml"
+    external.write_bytes((tmp_path / "state" / key / "verification.toml").read_bytes())
+    independent = factory(*args, "--verification", external, code=1)
+    assert "test_private" not in output + replay + independent
+    for token in ("canary-value", "private-amount", "other-amount"):
+        assert token not in text + output + replay + independent
+        for path in (tmp_path / "state").rglob("*"):
+            if path.is_file():
+                assert token.encode() not in path.read_bytes()
+
+
+@pytest.mark.docker
+def test_provider_receives_only_check_summary(
+    factory, example, repo, tmp_path, monkeypatch
+):
+    from software_factory.agents import ScriptedAgent
+
+    (repo / "test_private.py").write_text(
+        'def test_private():\n    assert "private-amount" == "other-amount"\n'
+    )
+    commit(repo)
+    profile = tmp_path / "verification.toml"
+    shutil.copy(example / "cases.json", tmp_path)
+    profile.write_text(
+        (example / "data.toml").read_text().split("[[harness.commands]]")[0]
+        + """[[harness.commands]]
+name = "pytest"
+image = "software-factory-python:local"
+command = ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
+"""
+    )
+    propose = ScriptedAgent.propose
+    messages = []
+
+    def capture(self, request, timeout):
+        messages.append(request.feedback)
+        return propose(self, request, timeout)
+
+    monkeypatch.setattr(ScriptedAgent, "propose", capture)
+    result = factory(
+        "run",
+        "--demo",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--verification",
+        profile,
+        "--max-retries",
+        "1",
+        "--out",
+        tmp_path / "private",
+        code=1,
+    )
+    assert len(messages) == 2 and "pytest failed (exit 1)" in messages[1]
+    for secret in ("test_private", "private-amount", "other-amount"):
+        assert secret not in result + messages[1]
+    assert (
+        len(json.loads(factory("status", "--out", tmp_path / "private", "--json"))) == 1
+    )

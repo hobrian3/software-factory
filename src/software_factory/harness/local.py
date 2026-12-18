@@ -160,7 +160,7 @@ def select(spec, capability):
     return Harness(capabilities=[capability], **settings)
 
 
-def local(out, db, repo, base, task, external, capability):
+def local(out, db, repo, base, task, external, capability, *, hints=None):
     start = time.monotonic()
     definition = Task.load(task) if task else None
     if out.is_relative_to(repo) or external and external.resolve().is_relative_to(repo):
@@ -230,7 +230,12 @@ def local(out, db, repo, base, task, external, capability):
             )
             run.report.update(image_id=image)
             result = verify_candidate(
-                root, spec, run.path / "acceptance.py", folder, image
+                root,
+                spec,
+                run.path / "acceptance.py",
+                folder,
+                image,
+                hints=hints if not external else None,
             )
             result.update(number=1, patch_sha256=digest)
             write(folder / "verification.json", result)

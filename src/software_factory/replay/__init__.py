@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 from importlib.metadata import version
 from pathlib import Path
@@ -139,15 +140,27 @@ def compatible(previous, current):
     return {**previous, "packages": {**packages, "software-factory": target}} == current
 
 
-def check_environment(manifest):
+def require_compatible(expected):
     actual = environment()
-    drift = [
-        key
-        for key, value in manifest["environment"].items()
-        if actual.get(key) != value
-    ]
-    if drift and not compatible(manifest["environment"], actual):
-        raise ValueError("Environment mismatch: " + ", ".join(drift))
+    if compatible(expected, actual):
+        return
+    drift = sorted(key for key in actual if expected.get(key) != actual.get(key))
+    message = "Environment mismatch: " + (
+        ", ".join(drift) or "unrecognized environment fields"
+    )
+    if "python" in drift:
+        old, new = expected.get("python"), actual["python"]
+        if all(
+            isinstance(v, str)
+            and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", v)
+            for v in (old, new)
+        ):
+            message += f". Python expected {old}, detected {new}. Use the original interpreter."
+    raise ValueError(message)
+
+
+def check_environment(manifest):
+    require_compatible(manifest["environment"])
     image = manifest["image_id"]
     try:
         if verification.image_id(image) != image:
@@ -232,7 +245,9 @@ def verify_snapshot(candidate, snapshot, run, manifest):
             if meta["sha256"] != harness.fingerprint() or set(meta["images"]) != set(
                 spec.runtimes()
             ):
-                raise ValueError("Harness environment mismatch")
+                raise ValueError(
+                    "Harness environment mismatch. Use the original Factory build and profile."
+                )
             for name in ("cases.json", "approved.png"):
                 if name in manifest["artifacts"]:
                     (folder / name).write_bytes(

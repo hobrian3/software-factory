@@ -1,6 +1,7 @@
 import fcntl
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -749,6 +750,7 @@ def verify(
         raise typer.BadParameter("Keep state outside the repository")
     with operation("Verification", as_json=as_json), closing(connect(out)) as db:
         base = revision(repo)
+        hints = {}
         try:
             run = local(
                 out,
@@ -758,6 +760,7 @@ def verify(
                 task,
                 verification or (task.parent / "verification.toml" if task else None),
                 capability,
+                hints=None if as_json else hints,
             )
         except HiddenEdit as exc:
             typer.echo(str(exc), err=True)
@@ -765,20 +768,31 @@ def verify(
                 typer.echo(json.dumps({"status": "failed", "error": str(exc)}))
             raise typer.Exit(1) from exc
         result = run.report["attempts"][0]
+        out_arg = (
+            ""
+            if out == Path(os.getenv("FACTORY_HOME", DEFAULT)).resolve()
+            else f" --out {shlex.quote(str(out))}"
+        )
         rerun = f"factory replay {run.path.name}"
         if as_json:
             typer.echo(
                 json.dumps({**run.report, "artifacts": str(run.path), "rerun": rerun})
             )
         else:
-            if result.get("feedback"):
-                typer.echo(result["feedback"])
-            for check in result.get("project_checks", []):
-                typer.echo(
-                    f"{check['name']} {check['status']} (exit {check['exit_code']})"
-                )
+            from .harness import diagnosis
+
+            checks = result.get("project_checks", [])
+            feedback = result.get("feedback")
+            if feedback and (not checks or checks[0]["name"] == "application"):
+                typer.echo(feedback)
+            for check in checks:
+                typer.echo(diagnosis(check))
+                if hint := hints.get(check["name"]):
+                    typer.echo(f"  {hint}")
+            if result["status"] != "passed":
+                typer.echo(f"factory inspect {run.path.name}{out_arg}")
             typer.echo(
-                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}"
+                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}{out_arg}"
             )
         if result["status"] != "passed":
             raise typer.Exit(1)
@@ -786,7 +800,7 @@ def verify(
 
 @app.command()
 def doctor(repo: Path = Path("."), verification: Path | None = None):
-    """Check Git, Docker, committed checks or an external profile before verification."""
+    """Check verification prerequisites. Run verify to test application dependencies."""
     from .harness import browser_check
     from .harness.config import resolve
     from .harness.local import policy
@@ -796,7 +810,11 @@ def doctor(repo: Path = Path("."), verification: Path | None = None):
     repo = repo.resolve()
     issues = []
     data = dict(
-        head=None, docker="unavailable", configuration="unchecked", issues=issues
+        head=None,
+        docker="unavailable",
+        configuration="unchecked",
+        issues=issues,
+        scope="Prerequisites only. Run factory verify to test application dependencies.",
     )
     try:
         data["head"] = revision(repo)

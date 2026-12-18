@@ -19,12 +19,13 @@ from ..models import Model, Task, Verification
 from . import (
     check_environment,
     comparison,
-    compatible,
     environment,
     read_checked,
     recorded_manifest,
+    require_compatible,
     tree_hash,
 )
+from . import compatible as compatible
 
 MIB = 1024**2
 MAX_SOURCE = 64 * MIB
@@ -419,7 +420,8 @@ def replay_bundle(path, repo, expected):
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         m, digest = unpack(path, folder, expected)
-        if not compatible(m.environment, environment()) or m.controller != controller():
+        require_compatible(m.environment)
+        if m.controller != controller():
             raise ValueError("Environment mismatch: factory, verifier or dependencies")
         root = reconstruct(m, folder, repo)
         if not available(m.image_id) and "image.tar" in m.artifacts:
