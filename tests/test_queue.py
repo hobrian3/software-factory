@@ -357,3 +357,23 @@ def test_failed_report_publication(tmp_path, monkeypatch):
         == Run.load(tmp_path, db, run.path.name).report
         == run.report
     )
+
+
+def test_local_recovery_preserves_active_sessions(tmp_path):
+    import fcntl
+
+    from software_factory.artifacts import Run, connect
+    from software_factory.execution.worker import drain
+
+    db = connect(tmp_path)
+    active, abandoned = Run(tmp_path, db), Run(tmp_path, db)
+    with (active.path / "verify.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for run in (active, abandoned):
+            run.transition("verifying", execution_type="verification")
+        drain(tmp_path, db)
+        assert Run.load(tmp_path, db, active.path.name).report["status"] == "verifying"
+        assert Run.load(tmp_path, db, abandoned.path.name).report["status"] == "failed"
+        active.finish("passed")
+    drain(tmp_path, db)
+    assert Run.load(tmp_path, db, active.path.name).report["status"] == "passed"

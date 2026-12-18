@@ -1,11 +1,13 @@
 """Capture local edits in a clone without entering the generation queue."""
 
+import fcntl
 import filecmp
 import hashlib
 import json
 import shutil
 import time
 import tomllib
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,7 +16,7 @@ from ..artifacts import Run, now, write
 from ..models import Task
 from ..replay.bundle import safe_name, scan
 from ..workspace import git, prepare_source, safe_file, snapshot
-from . import verify_candidate
+from . import terminate_cleanly, verify_candidate
 from .config import PRESETS, Harness, inputs, parse, pin, preset_names
 
 
@@ -152,7 +154,7 @@ def local(out, db, repo, base, task, external, capability):
         raise ValueError(
             "Keep independent verification and state outside the target repository"
         )
-    with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp, ExitStack() as session:
         root = Path(tmp) / "source"
         snapshot(repo, root, base)
         path, raw, spec = policy(root, external, capability)
@@ -165,22 +167,25 @@ def local(out, db, repo, base, task, external, capability):
         if task and not independent:
             raise ValueError("Independent tasks require browser or data acceptance")
         run = Run(out, db)
-        run.enqueue(
-            task.read_bytes() if task else b"",
-            raw,
-            files.pop("acceptance.py"),
-            extra_inputs=files,
-            local=True,
-            started=now(),
-            task_id=definition.id if task else "local",
-            repo=str(repo),
-            base_commit=base,
-            agent="none",
-            execution_type="verification",
-            capability=capability,
-            mode="independent" if independent else "development",
-        )
+        lock = session.enter_context((run.path / "verify.lock").open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        session.enter_context(terminate_cleanly())
         try:
+            run.enqueue(
+                task.read_bytes() if task else b"",
+                raw,
+                files.pop("acceptance.py"),
+                extra_inputs=files,
+                local=True,
+                started=now(),
+                task_id=definition.id if task else "local",
+                repo=str(repo),
+                base_commit=base,
+                agent="none",
+                execution_type="verification",
+                capability=capability,
+                mode="independent" if independent else "development",
+            )
             folder = run.path / "attempts/001"
             folder.mkdir(parents=True)
             for dest in (folder, run.path):
@@ -211,6 +216,7 @@ def local(out, db, repo, base, task, external, capability):
                 execution_seconds=round(time.monotonic() - start, 3),
             )
         except BaseException as exc:
-            run.finish("failed", error=type(exc).__name__)
+            if run.report.get("status") == "verifying":
+                run.finish("failed", error=type(exc).__name__)
             raise
         return run

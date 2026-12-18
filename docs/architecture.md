@@ -121,7 +121,7 @@ Submission captures the commit and copies the task, profile and checks. The work
 
 ## Execution records
 
-SQLite is authoritative. Report publication is serialized with database writers. The next worker retries interrupted publications from the latest committed state.
+SQLite is authoritative. Report publication is serialized with database writers. The next worker retries interrupted publications from the latest committed state. It marks abandoned local verification sessions failed only after acquiring their per-run lock. Active checks can continue concurrently. A local timeout counts as a completed failure and retains its timeout outcome for replay.
 
 Each run retains `events.jsonl`, `report.json`, functional `baseline.json` and per-attempt diagnostics under `attempts/NNN/verification.json`. Patches are cumulative from the base commit. Review diagnostics for private data before sharing.
 

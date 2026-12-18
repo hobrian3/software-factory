@@ -76,6 +76,17 @@ def drain(
         for (key,) in db.execute("SELECT id FROM pending_reports").fetchall():
             publish(out, db, key)
         for (key,) in db.execute(
+            "SELECT id FROM tasks WHERE status='verifying'"
+        ).fetchall():
+            with (out / key / "verify.lock").open("a") as session:
+                try:
+                    fcntl.flock(session, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                run = Run.load(out, db, key)
+                if run.report["status"] == "verifying":
+                    run.finish("failed", error="Local verification interrupted")
+        for (key,) in db.execute(
             "SELECT id FROM tasks WHERE status='running'"
         ).fetchall():
             Run.load(out, db, key).finish(
