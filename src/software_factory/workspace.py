@@ -3,9 +3,10 @@ import subprocess
 from pathlib import Path
 
 from .models import Proposal, Task
+from .test_quality import test_path
 
 
-def git(root: Path, *args: str) -> bytes:
+def git(root: Path, *args: str, commit_date: str | None = None) -> bytes:
     return subprocess.run(
         ["git", "--literal-pathspecs", *args],
         cwd=root,
@@ -15,6 +16,11 @@ def git(root: Path, *args: str) -> bytes:
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_OPTIONAL_LOCKS": "0",
+            **(
+                {"GIT_AUTHOR_DATE": commit_date, "GIT_COMMITTER_DATE": commit_date}
+                if commit_date
+                else {}
+            ),
         },
         stdin=subprocess.DEVNULL,
         check=True,
@@ -30,6 +36,18 @@ def snapshot(repo: Path, root: Path, base: str | None = None) -> str:
     return base
 
 
+def prepare_source(root: Path, mode=0o644):
+    """Make the disposable tree readable by the container UID, regardless of host umask."""
+    for directory, dirs, files in os.walk(root):
+        if ".git" in dirs:
+            dirs.remove(".git")
+        Path(directory).chmod(0o755)
+        for name in files:
+            path = Path(directory) / name
+            if not path.is_symlink() and path.is_file():
+                path.chmod(mode | (0o111 if path.stat().st_mode & 0o100 else 0))
+
+
 def safe_file(root: Path, name: str) -> Path:
     file = root / name
     if (
@@ -39,6 +57,10 @@ def safe_file(root: Path, name: str) -> Path:
     ):
         raise ValueError(f"Expected a regular file without symlinks: {name}")
     return file
+
+
+class ContextTooLarge(ValueError):
+    """The selected source exceeds the provider context budget."""
 
 
 def context(root: Path, task: Task) -> dict[str, str]:
@@ -56,7 +78,7 @@ def context(root: Path, task: Task) -> dict[str, str]:
             continue
         remaining -= file.stat().st_size
         if remaining < 0:
-            raise ValueError("Context exceeds 256 KB")
+            raise ContextTooLarge("Context exceeds 256 KB")
         sources[name] = file.read_text()
     return sources
 
@@ -91,13 +113,8 @@ def apply(
     for name in edits:
         file = safe_file(root, name)
         if protect_checks:
-            test_file = (
-                "tests" in Path(name).parts
-                or file.match("test_*.py")
-                or file.match("*_test.py")
-            )
             if file.name in CHECK_CONFIG or (
-                test_file and git(root, "ls-tree", "HEAD", "--", name)
+                test_path(name) and git(root, "ls-tree", "HEAD", "--", name)
             ):
                 raise ValueError("Protected project check inputs")
     for name, content in edits.items():

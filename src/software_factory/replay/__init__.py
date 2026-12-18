@@ -9,9 +9,9 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .. import models, verification, workspace
+from .. import harness, models, verification, workspace
 from ..artifacts import Run, now, outcome_fields, write
-from ..models import Verification
+from ..harness.config import Harness, parse, resolve
 
 
 def environment():
@@ -53,9 +53,11 @@ def record(run: Run, root: Path, result: dict):
         "repo": r["repo"],
         "base_commit": r["base_commit"],
         "candidate_sha256": tree_hash(root),
+        "file_mode": 0o644,
         "image_id": r["image_id"],
         "environment": environment(),
         "artifacts": {
+            **r.get("extra_inputs", {}),
             "task.toml": r["task_sha256"],
             "verification.toml": r["verification_sha256"],
             "acceptance.py": r["tests_sha256"],
@@ -69,6 +71,13 @@ def record(run: Run, root: Path, result: dict):
         "original": outcome_fields(result),
         "attempt": result["number"],
     }
+    if "runtime_images" in r:
+        manifest["harness"] = dict(
+            capability=r.get("capability"),
+            images=r["runtime_images"],
+            browser=result.get("browser"),
+            sha256=harness.fingerprint(),
+        )
     path = run.path / "manifest.json"
     write(path, manifest)
     r["manifest_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -84,9 +93,9 @@ def read_checked(path, expected):
     return data
 
 
-def recorded_manifest(run: Run):
+def recorded_manifest(run: Run, *, running=False):
     report = run.report
-    if report["status"] not in ("passed", "failed"):
+    if not running and report["status"] not in ("passed", "failed"):
         raise ValueError("Replay requires a completed run")
     if "manifest_sha256" not in report:
         if report.get("schema_version", 1) < 3:
@@ -104,6 +113,20 @@ def recorded_manifest(run: Run):
     return manifest
 
 
+def compatible(previous, current):
+    if previous == current:
+        return True
+    packages = previous.get("packages", {})
+    target = current.get("packages", {}).get("software-factory")
+    if (packages.get("software-factory"), target) not in {
+        ("0.4.0.dev0", "0.5.0.dev0"),
+        ("0.4.0.dev0", "0.5.0"),
+        ("0.5.0.dev0", "0.5.0"),
+    }:
+        return False
+    return {**previous, "packages": {**packages, "software-factory": target}} == current
+
+
 def check_environment(manifest):
     actual = environment()
     drift = [
@@ -111,7 +134,7 @@ def check_environment(manifest):
         for key, value in manifest["environment"].items()
         if actual.get(key) != value
     ]
-    if drift:
+    if drift and not compatible(manifest["environment"], actual):
         raise ValueError("Environment mismatch: " + ", ".join(drift))
     image = manifest["image_id"]
     try:
@@ -119,6 +142,36 @@ def check_environment(manifest):
             raise ValueError("Environment mismatch: Docker image ID")
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Required Docker image unavailable: {image}") from exc
+
+
+def apply_checked(root, patch, expected, mode):
+    if patch.stat().st_size:
+        workspace.git(root, "apply", "--index", str(patch.resolve()))
+    if mode is not None:
+        workspace.prepare_source(root, mode)
+    if tree_hash(root) != expected:
+        raise ValueError(
+            "Reconstructed candidate tree mismatch. Check Git attributes and checkout normalization."
+        )
+
+
+def reconstruct(folder: Path, manifest):
+    root = folder / "source"
+    repo = Path(manifest["repo"])
+    base = manifest["base_commit"]
+    try:
+        if not repo.is_dir():
+            raise ValueError(f"Original repository unavailable: {repo}")
+        workspace.snapshot(repo, root, base)
+        apply_checked(
+            root,
+            folder / "change.patch",
+            manifest["candidate_sha256"],
+            manifest.get("file_mode"),
+        )
+    except subprocess.SubprocessError as exc:
+        raise ValueError(f"Cannot reconstruct patch at base commit {base}") from exc
+    return root
 
 
 def reverify(run: Run):
@@ -130,21 +183,28 @@ def reverify(run: Run):
         for name in ("acceptance.py", "verification.toml", "change.patch"):
             data = read_checked(run.path / name, manifest["artifacts"][name])
             (folder / name).write_bytes(data)
-        spec = Verification.load(folder / "verification.toml")
-        root = folder / "source"
-        repo = Path(manifest["repo"])
-        base = manifest["base_commit"]
-        try:
-            if not repo.is_dir():
-                raise ValueError(f"Original repository unavailable: {repo}")
-            workspace.snapshot(repo, root, base)
-            workspace.git(root, "apply", "--index", str(folder / "change.patch"))
-        except subprocess.SubprocessError as exc:
-            raise ValueError(f"Cannot reconstruct patch at base commit {base}") from exc
-        if tree_hash(root) != manifest["candidate_sha256"]:
-            raise ValueError("Reconstructed candidate tree mismatch")
-        suite = (folder / "acceptance.py").rename(folder / "test_acceptance.py")
-        result = verification.verify_candidate(root, spec, suite, image)
+        spec = parse((folder / "verification.toml").read_bytes())
+        root = reconstruct(folder, manifest)
+        if isinstance(spec, Harness):
+            meta = manifest["harness"]
+            from ..harness.local import select
+
+            spec = select(spec, meta["capability"])
+            if meta["sha256"] != harness.fingerprint() or set(meta["images"]) != set(
+                spec.runtimes()
+            ):
+                raise ValueError("Harness environment mismatch")
+            for name in ("cases.json", "approved.png"):
+                if name in manifest["artifacts"]:
+                    (folder / name).write_bytes(
+                        read_checked(run.path / name, manifest["artifacts"][name])
+                    )
+            resolve(spec, meta["images"])
+        result = harness.verify_candidate(
+            root, spec, folder / "acceptance.py", folder, image
+        )
+        if isinstance(spec, Harness) and result.get("browser") != meta["browser"]:
+            raise ValueError("Browser environment mismatch")
 
     return comparison(manifest, run.report["manifest_sha256"], result)
 

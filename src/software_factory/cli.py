@@ -1,4 +1,4 @@
-import hashlib
+import fcntl
 import json
 import os
 import sqlite3
@@ -8,23 +8,39 @@ import tomllib
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 import typer
 
 from .agents import LIVE_AGENTS
+from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Run, connect, now, write
 from .discovery import discover
+from .evaluation import CASES, experiment, validate
+from .evaluation.benchmark import CONFIGS, compare
+from .execution.review import evaluate
 from .execution.worker import drain
+from .harness.config import (
+    PRESETS,
+    Harness,
+    error_message,
+    inputs,
+    parse,
+    project_checks,
+)
 from .metrics import breakdown
-from .models import Task, Verification
+from .models import Task
 from .replay import bundle, reverify
 from .skills import skills
 from .workspace import git, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
+evaluations = typer.Typer(
+    help="Measure review quality against isolated reference cases."
+)
+app.add_typer(evaluations, name="eval")
 bundles = typer.Typer(help="Export and validate execution bundles.")
 app.add_typer(bundles, name="bundle")
 DEFAULT = (
@@ -46,17 +62,53 @@ def factory():
     """Generate and independently verify a local Git patch."""
 
 
+def show_review(entry):
+    typer.echo(
+        f"AI review ({entry['mode']}, {entry['execution_type']}): {entry['verdict'] or entry.get('error')}"
+    )
+    if entry.get("summary"):
+        typer.echo(entry["summary"])
+    for item in entry["findings"]:
+        typer.echo(
+            f"  [{item['severity']}] {item['file']}:{item['line']} {item['description']} — {item['recommendation']}"
+        )
+
+
 def outcome(run: Run):
     state = run.report["status"]
     typer.echo(
         f"{state} after {len(run.report['attempts'])} attempt(s). Artifacts in {run.path}"
     )
+    if run.report.get("review_mode", "off") != "off" and run.report.get("attempts"):
+        last = run.report["attempts"][-1]
+        typer.echo(
+            f"Deterministic verification: {last['status'] if 'exit_code' in last else 'not run'}"
+        )
+        for entry in run.report.get("reviews", []):
+            if entry["attempt"] == last["number"]:
+                show_review(entry)
     if "error" in run.report:
         typer.echo(run.report["error"], err=True)
     if state == "blocked":
         raise typer.Exit(3)
     if state == "failed":
+        if run.report.get("manifest_sha256"):
+            last = run.report["attempts"][-1]
+            if last.get("feedback"):
+                typer.echo(last["feedback"][:500], err=True)
+            typer.echo(
+                f"Recheck the saved candidate with factory replay {run.path.name}",
+                err=True,
+            )
         raise typer.Exit(1)
+
+
+def reviewer_name(name):
+    if name is None:
+        return DEFAULT_REVIEWER
+    if name not in LIVE_REVIEWERS:
+        raise ValueError("Choose --review-agent from " + ", ".join(LIVE_REVIEWERS))
+    return name
 
 
 def revision(repo: Path) -> str:
@@ -74,6 +126,11 @@ def run(
     task: Path = typer.Option(..., exists=True, dir_okay=False),
     verification: Path | None = None,
     agent: str | None = None,
+    agent_model: str | None = None,
+    review: Literal["off", "advisory", "enforced"] = "off",
+    review_agent: str | None = None,
+    review_model: str | None = None,
+    review_fixtures: Path | None = None,
     demo: bool = typer.Option(
         False, "--demo", help="Testing only. Use numbered fixture proposals."
     ),
@@ -91,13 +148,24 @@ def run(
 ):
     """Submit committed HEAD and drain the queue unless --queue-only."""
     try:
-        if demo and agent:
+        if review == "off" and (
+            review_agent is not None or review_model or review_fixtures
+        ):
+            raise ValueError("Select --review advisory or enforced")
+        if review_fixtures and (not demo or review_model or review_agent is not None):
+            raise ValueError(
+                "Scripted review requires --demo and no live reviewer or model"
+            )
+        provider = reviewer_name(review_agent)
+        if demo and (agent or agent_model):
             raise ValueError("Choose either --demo or a live --agent")
         if not demo:
             agent = agent or os.getenv("FACTORY_AGENT")
             if agent not in LIVE_AGENTS:
                 raise ValueError(
-                    "Configure --agent codex or FACTORY_AGENT=codex. Use --demo for testing."
+                    "Configure --agent or FACTORY_AGENT with "
+                    + ", ".join(LIVE_AGENTS)
+                    + ". Use --demo for testing."
                 )
             if fixtures:
                 raise ValueError("--fixtures requires --demo")
@@ -110,31 +178,33 @@ def run(
                 raise ValueError("No project checks configured")
             for name in names:
                 policy += f'\n[[checks]]\nname = "{name}"\ncommand = {json.dumps(PRESETS[name])}\n'.encode()
-        spec = Verification.model_validate(tomllib.loads(policy.decode()))
-        tests = (verification.parent / spec.tests).resolve(strict=True)
-        if any(
-            path.resolve().is_relative_to(repo) for path in (out, tests, verification)
-        ):
+        spec = parse(policy)
+        if isinstance(spec, Harness) and not (spec.browser or spec.data):
+            raise ValueError("Independent tasks require browser or data acceptance")
+        files = inputs(verification, spec, repo)
+        if any(path.resolve().is_relative_to(repo) for path in (out, verification)):
             raise ValueError(
                 "Keep verification and artifacts outside the target repository"
             )
-        if not tests.is_file() or tests.suffix != ".py":
-            raise ValueError("Expected a trusted pytest file")
         base = revision(repo)
         with closing(connect(out)) as db:
             record = Run(out, db)
-            for name, file, dest in [
-                ("task", task, "task.toml"),
-                ("verification", verification, "verification.toml"),
-                ("tests", tests, "acceptance.py"),
-            ]:
-                data = policy if name == "verification" else file.read_bytes()
-                (record.path / dest).write_bytes(data)
-                record.report[name + "_sha256"] = hashlib.sha256(data).hexdigest()
-            record.transition(
-                "queued",
+            record.enqueue(
+                task.read_bytes(),
+                policy,
+                files.pop("acceptance.py"),
+                extra_inputs=files,
                 repo=str(repo),
                 task_id=definition.id,
+                agent_model=agent_model,
+                review_mode=review,
+                review_agent=("scripted" if review_fixtures else provider)
+                if review != "off"
+                else None,
+                review_model=review_model,
+                review_fixtures=str(review_fixtures.resolve())
+                if review_fixtures
+                else None,
                 base_commit=base,
                 agent="scripted" if demo else agent,
                 execution_type="scripted" if demo else "live",
@@ -148,7 +218,7 @@ def run(
                 drain(out, db)
             outcome(Run.load(out, db, record.path.name))
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
-        raise typer.BadParameter(str(exc)) from exc
+        raise typer.BadParameter(error_message(exc)) from exc
 
 
 @app.command()
@@ -189,7 +259,7 @@ def inspect(run_id: str, out: Output = DEFAULT):
         try:
             typer.echo(json.dumps(Run.load(out, db, run_id).report, indent=2))
         except ValueError as exc:
-            raise typer.BadParameter(str(exc)) from exc
+            raise typer.BadParameter(error_message(exc)) from exc
 
 
 def read_run(out, run_id):
@@ -202,9 +272,11 @@ def read_run(out, run_id):
 
 
 @contextmanager
-def operation(name):
+def operation(name, *, as_json=False):
     try:
         yield
+    except typer.Exit:
+        raise
     except (
         OSError,
         RuntimeError,
@@ -215,8 +287,144 @@ def operation(name):
         KeyError,
         TypeError,
     ) as exc:
-        typer.echo(f"{name} unavailable: {str(exc)[:500]}", err=True)
+        message = f"{name} unavailable: {error_message(exc)[:500]}"
+        if as_json:
+            typer.echo(json.dumps({"status": "unavailable", "error": message}))
+        else:
+            typer.echo(message, err=True)
         raise typer.Exit(2) from exc
+
+
+@evaluations.command("list")
+def list_evaluations():
+    """List corpus scenarios and benchmark configurations."""
+    typer.echo(
+        json.dumps(
+            dict(scenarios=[c.name for c in CASES], configs=list(CONFIGS)), indent=2
+        )
+    )
+
+
+@evaluations.command("run")
+def validate_evaluations(
+    out: Output = DEFAULT,
+    suite: str = "regression",
+    tests: Path | None = typer.Option(
+        None,
+        exists=True,
+        dir_okay=False,
+        help="Probe one generated pytest file against both variants.",
+    ),
+):
+    """Validate the paired corpus in Docker without model calls."""
+    with operation("Evaluation"):
+        report = validate(out, suite, tests)
+    typer.echo(json.dumps(report, indent=2))
+    if report["test_quality_flags"]:
+        raise typer.Exit(1)
+
+
+@evaluations.command("compare")
+def compare_evaluations(
+    out: Output = DEFAULT,
+    suite: str = "identifiers",
+    configs: str = typer.Option("ABCDEFGH", help="Letters A–H, for example DFGH."),
+    max_retries: int = typer.Option(1, min=0, max=1),
+    live: bool = typer.Option(False, "--live"),
+    demo: bool = typer.Option(False, "--demo"),
+    max_calls: int | None = typer.Option(None, min=1, max=40),
+    codex_model: str | None = None,
+    copilot_model: str | None = None,
+):
+    """Print a budget plan. Execute only with --demo or --live --max-calls N."""
+    with operation("Benchmark"):
+        report = compare(
+            out,
+            suite,
+            configs,
+            max_retries,
+            live,
+            demo,
+            max_calls,
+            dict(codex=codex_model, copilot=copilot_model),
+        )
+    typer.echo(json.dumps(report, indent=2))
+    if any(row["status"] == "blocked" for row in report.get("rows", [])):
+        raise typer.Exit(3)
+
+
+@evaluations.command("review")
+def evaluate_review(
+    out: Output = DEFAULT,
+    suite: str = "regression",
+    repeat: int = typer.Option(1, min=1, max=10),
+    live: bool = typer.Option(
+        False, "--live", help="Request live reviews. Requires --max-calls."
+    ),
+    model: str | None = None,
+    review_agent: str | None = None,
+    max_calls: int | None = typer.Option(None, min=1, max=40),
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+):
+    """Run paired Docker checks. Default reviewer always passes as a scripted control."""
+    with operation("Evaluation"):
+        if not live and review_agent is not None:
+            raise ValueError("--review-agent requires --live")
+        report = experiment(
+            out, suite, repeat, live, model, max_calls, reviewer_name(review_agent)
+        )
+    if as_json:
+        typer.echo(json.dumps(report))
+    else:
+        typer.echo(f"{report['execution_type']} reviews in {report['directory']}")
+        typer.echo(json.dumps(report["metrics"], indent=2))
+    if report["metrics"]["execution_failures"]:
+        raise typer.Exit(1)
+
+
+@app.command()
+def review(
+    run_id: str,
+    out: Output = DEFAULT,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+    review_agent: str | None = None,
+    review_model: str | None = None,
+    review_fixtures: Path | None = None,
+):
+    """Request a fresh advisory review of a verified saved candidate. Defaults to live Codex."""
+    with (
+        operation("Review"),
+        closing(connect(out)) as db,
+        (out / "worker.lock").open("a") as lock,
+    ):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("Worker busy") from exc
+        run = Run.load(out, db, run_id)
+        if review_fixtures and (
+            review_agent is not None
+            or review_model
+            or run.report["agent"] not in ("scripted", "mock")
+        ):
+            raise ValueError("Review fixtures are only for demonstration runs")
+        entry = evaluate(
+            run,
+            mode="advisory",
+            model=review_model,
+            provider=reviewer_name(review_agent),
+            fixtures=review_fixtures,
+            standalone=True,
+        )
+    if as_json:
+        typer.echo(json.dumps(entry, indent=2))
+    else:
+        typer.echo("Deterministic verification: passed")
+        show_review(entry)
+    if entry["status"] != "completed":
+        raise typer.Exit(2)
+    if entry["verdict"] != "passed":
+        raise typer.Exit(1)
 
 
 @bundles.command("create")
@@ -255,7 +463,10 @@ def verify_bundle(path: Path, sha256: str | None = None, repo: Path | None = Non
             missing.append("repository containing " + m.base_commit)
         else:
             bundle.reconstruct(m, folder, repo)
-        if m.environment != bundle.environment() or m.controller != bundle.controller():
+        if (
+            not bundle.compatible(m.environment, bundle.environment())
+            or m.controller != bundle.controller()
+        ):
             missing.append("matching verifier environment")
         if "image.tar" not in m.artifacts and not bundle.available(m.image_id):
             missing.append(m.image_id)
@@ -319,7 +530,7 @@ def resume(
             drain(out, db, run_id, timeout)
             outcome(Run.load(out, db, run_id))
         except ValueError as exc:
-            raise typer.BadParameter(str(exc)) from exc
+            raise typer.BadParameter(error_message(exc)) from exc
 
 
 @app.command()
@@ -327,30 +538,6 @@ def worker(out: Output = DEFAULT):
     """Drain queued tasks in order and exit."""
     with closing(connect(out)) as db:
         drain(out, db)
-
-
-PRESETS = {
-    "unittest": ["python", "-m", "unittest"],
-    "pytest": ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"],
-    "ruff-check": ["ruff", "check", "."],
-    "ruff-format": ["ruff", "format", "--check", "."],
-}
-
-
-def project_checks(repo: Path) -> list[str]:
-    config = safe_file(repo, ".factory/config.toml")
-    if config.stat().st_size > 4096:
-        raise ValueError("Project configuration exceeds 4 KiB")
-    data = tomllib.loads(config.read_text())
-    checks = data.get("checks")
-    if (
-        set(data) != {"checks"}
-        or not isinstance(checks, list)
-        or any(not isinstance(name, str) or name not in PRESETS for name in checks)
-        or len(set(checks)) != len(checks)
-    ):
-        raise ValueError("Expected a unique list of built-in check names")
-    return checks
 
 
 @app.command()
@@ -367,12 +554,108 @@ def onboard(
             config.parent.mkdir(exist_ok=True)
             with config.open("x") as f:
                 print("checks = " + json.dumps(info["suggested_checks"]), file=f)
-        checks = project_checks(repo) if config.exists() else info["suggested_checks"]
-        info.update(
-            head=head,
-            configured=config.exists(),
-            commands={name: PRESETS[name] for name in checks},
-        )
+        info.update(head=head, configured=config.exists())
+        if config.exists() and "harness" in tomllib.loads(config.read_text()):
+            spec = parse(config.read_bytes())
+            info.update(
+                capabilities=spec.capabilities,
+                commands={job.name: job.command for job in spec.commands},
+            )
+        else:
+            checks = (
+                project_checks(repo) if config.exists() else info["suggested_checks"]
+            )
+            info["commands"] = {name: PRESETS[name] for name in checks}
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise typer.BadParameter(str(exc)) from exc
+        raise typer.BadParameter(error_message(exc)) from exc
+
+
+@app.command()
+def diff(run_id: str, out: Output = DEFAULT):
+    """Print the saved patch after checking its digest."""
+    from .replay import read_checked
+
+    with operation("Diff"):
+        run = read_run(out, run_id)
+        typer.echo(
+            read_checked(run.path / "change.patch", run.report["patch_sha256"]),
+            nl=False,
+        )
+
+
+@app.command()
+def verify(
+    repo: Path = Path("."),
+    task: Path | None = None,
+    verification: Path | None = None,
+    capability: Literal["browser", "commands", "data"] | None = None,
+    as_json: bool = typer.Option(False, "--json"),
+    out: Output = DEFAULT,
+):
+    """Verify Git working tree edits against committed development checks or external acceptance."""
+    from .harness.local import HiddenEdit, local
+
+    repo = repo.resolve()
+    if out.resolve().is_relative_to(repo):
+        raise typer.BadParameter("Keep state outside the repository")
+    with operation("Verification", as_json=as_json), closing(connect(out)) as db:
+        base = revision(repo)
+        try:
+            run = local(
+                out,
+                db,
+                repo,
+                base,
+                task,
+                verification or (task.parent / "verification.toml" if task else None),
+                capability,
+            )
+        except HiddenEdit as exc:
+            typer.echo(str(exc), err=True)
+            if as_json:
+                typer.echo(json.dumps({"status": "failed", "error": str(exc)}))
+            raise typer.Exit(1) from exc
+        result = run.report["attempts"][0]
+        rerun = f"factory replay {run.path.name}"
+        if as_json:
+            typer.echo(
+                json.dumps({**run.report, "artifacts": str(run.path), "rerun": rerun})
+            )
+        else:
+            if result.get("feedback"):
+                typer.echo(result["feedback"])
+            for check in result.get("project_checks", []):
+                typer.echo(
+                    f"{check['name']} {check['status']} (exit {check['exit_code']})"
+                )
+            typer.echo(
+                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}"
+            )
+        if result["status"] != "passed":
+            raise typer.Exit(1)
+
+
+@app.command()
+def doctor(repo: Path = Path("."), verification: Path | None = None):
+    """Check Git, local images and optional Chromium launch without a model."""
+    from .harness import browser_check
+    from .harness.config import resolve
+    from .harness.local import policy
+    from .verification import image_id
+
+    repo = repo.resolve()
+    with operation("Doctor"):
+        data = {"head": revision(repo)}
+        subprocess.run(["docker", "info"], capture_output=True, timeout=10, check=True)
+        if verification or (repo / ".factory/config.toml").exists():
+            path, _, spec = policy(repo, verification, None)
+            inputs(path, spec, repo, development=not verification)
+            if isinstance(spec, Harness):
+                data["images"] = {}
+                resolve(spec, data["images"])
+                if spec.browser:
+                    data["browser"] = browser_check(spec, None)
+            else:
+                data["image"] = image_id(spec.image)
+        typer.echo(json.dumps(data))

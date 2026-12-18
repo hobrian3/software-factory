@@ -2,6 +2,24 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/layer6ai-labs/software-factory/releases) for published assets.
 
+## v0.5.0 — Shared Execution and Verification Harness
+
+**Scope frozen, pending release.** [Release notes and upgrade guidance](.github/releases/v0.5.0.md)
+
+### Added
+
+- Verify local edits without an agent, inspect runtime prerequisites and print saved diffs.
+- Use versioned profiles for isolated services, runtime commands, JSON examples and optional Chromium scenarios with private evidence and local replay.
+
+### Changed
+
+- Resume interrupted verification from a saved patch. Reject duplicate browser test names and respect disabled screenshots.
+- Fix portable replay under `umask 077` without changing host permissions. Keep older installations for incompatible replays. Shared harness profiles do not support portable bundles.
+
+## v0.4.0 — Independent Review and Failure Prevention
+
+**Unreleased.** Codex and GitHub Copilot CLI can be selected independently for implementation and review. Optional advisory and enforced reviews bind findings to verified patches. Standalone review, repair history and separate review metrics preserve agent-free replay. Paired Docker evaluations measure defect detection, test effectiveness and review consistency. Budgeted comparisons separate one-shot proposals from factory repair and review.
+
 ## v0.3.0 — Portable Execution and Reproducible Verification
 
 **Prepared for release.** [Release notes and upgrade guidance](.github/releases/v0.3.0.md)

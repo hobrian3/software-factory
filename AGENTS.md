@@ -5,11 +5,34 @@
 
 Preserve the target and trusted checks. Never execute candidate code on the host, expose credentials, push, merge or deploy. Live model calls require explicit operator choice.
 
-Verify functional changes independently. Add a regression check for recurring mistakes. Update the closest existing guide for changes to contracts, constraints or procedures. Keep run evidence in private state.
+Verify functional changes independently. Keep run evidence in private state.
+
+## Engineering philosophy
+
+- Build the smallest solution that satisfies the requirement.
+- Every abstraction must solve a demonstrated problem.
+- Prefer existing capabilities before introducing new ones.
+- Keep the core local-first and agent-independent.
+- Keep optional capabilities optional.
+- Preserve independent verification and security boundaries.
+- Prefer existing open-source tools over custom implementations.
+- Avoid speculative extensibility and premature infrastructure.
+- Add regression tests for observed defects.
+- Introduce shared functionality when reuse is demonstrated.
+- Update existing documentation before creating new documents.
+- Measure improvements through actual engineering outcomes.
+- Consider simplification and deletion valid engineering outcomes.
+
+## Documentation maintenance
+
+- Update the closest existing guide when behavior, configuration, prerequisites or public interfaces change. Internal refactoring alone needs no documentation edit.
+- Keep [architecture](docs/architecture.md) aligned with meaningful design changes. Link to the authoritative explanation instead of duplicating it.
+- Prefer generated CLI help and configuration schemas where practical. Validate examples against supported commands and run safe examples in isolation.
+- Never automatically change engineering policies, acceptance criteria or architectural decisions.
 
 ## Development checks
 
-After [setup](README.md#quickstart), run `sh examples/python/build-image.sh`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. Without Docker, run `uv run pytest -m 'not docker'` and report missing coverage. No model login is required.
+After [setup](README.md#quickstart), build the [browser image](README.md#optional-browser-checks) and run `sh examples/python/build-image.sh`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. Without Docker, run `uv run pytest -m 'not docker'` and report missing coverage. No model login is required.
 
 For self-development, use a stable installation and a separate committed snapshot. For a harness regression, run `uv run --offline pytest -q tests/test_queue.py::test_scripted_delivery`. Scripted demonstrations never count as autonomous self-development.
 

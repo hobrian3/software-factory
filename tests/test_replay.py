@@ -206,3 +206,34 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
     assert "manifest_sha256" not in report
     assert not (tmp_path / "state" / key / "manifest.json").exists()
     assert "No verified candidate" in factory("replay", key, code=2)
+
+
+@pytest.mark.parametrize("previous", ["0.4.0.dev0", "0.5.0.dev0"])
+def test_stable_version_still_checks_environment(previous):
+    old = {
+        "packages": {"software-factory": previous, "pytest": "9"},
+        "verifier_sha256": "original",
+    }
+    new = {**old, "packages": {**old["packages"], "software-factory": "0.5.0"}}
+    assert replay.compatible(old, new)
+    assert not replay.compatible(old, {**new, "verifier_sha256": "changed"})
+    assert not replay.compatible(
+        old, {**new, "packages": {**new["packages"], "pytest": "10"}}
+    )
+
+
+@pytest.mark.docker
+def test_local_timeout_replay(factory, repo, tmp_path):
+    profile = tmp_path / "timeout.toml"
+    profile.write_text(
+        'image="python:3.12-slim"\ncommand=["sleep","5"]\ntests="case.py"\ntimeout_seconds=1\n'
+    )
+    (tmp_path / "case.py").write_text("def test_case(execute): execute(None)\n")
+    result = json.loads(
+        factory("verify", "--repo", repo, "--verification", profile, "--json", code=1)
+    )
+    assert result["attempts"][0]["status"] == "timeout"
+    assert result["status"] == "failed"
+    assert json.loads(factory("metrics"))["verification"]["completed"] == 1
+    replayed = json.loads(factory("replay", result["run_id"], code=1))
+    assert replayed["matches"] and replayed["replayed"]["status"] == "timeout"

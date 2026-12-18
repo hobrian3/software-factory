@@ -263,3 +263,117 @@ def test_status_json(factory, tmp_path):
         "STATUS",
         "TASK",
     ]
+
+
+def test_resume_rechecks_saved_candidate_without_regeneration(
+    factory, repo, example, monkeypatch
+):
+    monkeypatch.setattr(runner, "image_id", lambda _: "fixed")
+    monkeypatch.setattr(
+        runner.verification,
+        "verify",
+        lambda *_: dict(status="failed", output="baseline"),
+    )
+    seen = []
+
+    def check(root, *args):
+        seen.append((root / "processor.py").read_bytes())
+        if len(seen) == 1:
+            raise RuntimeError("Verifier unavailable")
+        return dict(status="passed", exit_code=0, duration_seconds=0, output="")
+
+    monkeypatch.setattr(runner.verification, "verify_candidate", check)
+    key = factory(
+        "run",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--demo",
+        "--max-retries",
+        "0",
+        code=3,
+    ).split()[1]
+    before = json.loads(factory("inspect", key))
+    assert before["patch_attempt"] == 1 and not before["attempts"]
+    factory("resume", key)
+    after = json.loads(factory("inspect", key))
+    assert (
+        after["status"] == "passed" and after["patch_sha256"] == before["patch_sha256"]
+    )
+    assert len(after["agent_calls"]) == len(after["attempts"]) == 1
+    assert len(seen) == 2 and seen[0] == seen[1]
+
+
+def test_report_publication_order(tmp_path, monkeypatch):
+    from software_factory import artifacts
+    from software_factory.artifacts import Run, connect
+
+    db = connect(tmp_path)
+    other = connect(tmp_path)
+    run = Run(tmp_path, db)
+    key = run.path.name
+    write = artifacts.write
+    other.execute("PRAGMA busy_timeout=0")
+
+    def pause(path, data):
+        if data["status"] == "queued":
+            import sqlite3
+
+            # A concurrent worker can see the row, but cannot overtake publication.
+            pending = Run.load(tmp_path, other, key)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                pending.save()
+        write(path, data)
+
+    monkeypatch.setattr(artifacts, "write", pause)
+    run.transition("queued")
+    Run.load(tmp_path, other, key).finish("passed")
+    assert json.loads((run.path / "report.json").read_text())["status"] == "passed"
+    with pytest.raises(RuntimeError, match="Stale"):
+        run.save()
+    assert Run.load(tmp_path, db, key).report["status"] == "passed"
+
+
+def test_failed_report_publication(tmp_path, monkeypatch):
+    from software_factory import artifacts
+    from software_factory.artifacts import Run, connect
+    from software_factory.execution.worker import drain
+
+    db = connect(tmp_path)
+    run = Run(tmp_path, db)
+    run.transition("running")
+
+    def unavailable(*_):
+        raise OSError("publication failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(artifacts, "write", unavailable)
+        with pytest.raises(OSError):
+            run.finish("passed")
+    drain(tmp_path, db)
+    assert (
+        json.loads((run.path / "report.json").read_text())
+        == Run.load(tmp_path, db, run.path.name).report
+        == run.report
+    )
+
+
+def test_local_recovery_preserves_active_sessions(tmp_path):
+    import fcntl
+
+    from software_factory.artifacts import Run, connect
+    from software_factory.execution.worker import drain
+
+    db = connect(tmp_path)
+    active, abandoned = Run(tmp_path, db), Run(tmp_path, db)
+    with (active.path / "verify.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for run in (active, abandoned):
+            run.transition("verifying", execution_type="verification")
+        drain(tmp_path, db)
+        assert Run.load(tmp_path, db, active.path.name).report["status"] == "verifying"
+        assert Run.load(tmp_path, db, abandoned.path.name).report["status"] == "failed"
+        active.finish("passed")
+    drain(tmp_path, db)
+    assert Run.load(tmp_path, db, active.path.name).report["status"] == "passed"

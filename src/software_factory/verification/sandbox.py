@@ -9,7 +9,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from uuid import uuid4
 
-from . import container_command, project_check
+from ..workspace import prepare_source
+from . import container_command, docker_failed, owned_container, project_check
 
 
 def invoke(command, data):
@@ -23,8 +24,8 @@ def invoke(command, data):
             if len(raw) > 65536:
                 raise ValueError("Candidate exceeded output limit")
             code = proc.wait()
-            if code in (125, 126, 127):
-                raise RuntimeError("Docker candidate failed to start")
+            if docker_failed(code, raw):
+                raise RuntimeError("Docker failed during candidate verification")
             try:
                 return {"ok": code == 0, "value": json.loads(raw)}
             except (ValueError, UnicodeError):
@@ -51,19 +52,24 @@ def acceptance(root, spec, suite, image):
             folder / name,
             ignore=shutil.ignore_patterns("__pycache__"),
         )
+    # Only the disposable bind mount needs to be readable by the container UID.
+    prepare_source(folder, mode=0o444)
     name = "factory-" + uuid4().hex
     command = container_command(
         folder, image, name, ["python", "-I", "-B", "-S", "/app/controller.py"]
     )
     candidate = container_command(root, image, name + "-case", spec.command)
     calls = 0
-    finished = False
-    with subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ) as proc:
+    with (
+        owned_container(command, name),
+        owned_container(candidate, name + "-case"),
+        subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as proc,
+    ):
         previous = signal.signal(signal.SIGALRM, expire)
         signal.alarm(spec.timeout_seconds)
         try:
@@ -94,7 +100,6 @@ def acceptance(root, spec, suite, image):
                 or (not code and "failed" in counts)
             ):
                 raise ValueError("Invalid isolated acceptance outcome")
-            finished = True
             return dict(
                 status="passed" if code == 0 else "failed",
                 exit_code=code,
@@ -105,12 +110,6 @@ def acceptance(root, spec, suite, image):
             signal.signal(signal.SIGALRM, previous)
             if proc.poll() is None:
                 proc.kill()
-            if not finished:
-                subprocess.run(
-                    ["docker", "rm", "-f", name, name + "-case"],
-                    capture_output=True,
-                    timeout=10,
-                )
 
 
 def verify_import(root, spec, suite, image):

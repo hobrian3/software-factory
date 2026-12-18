@@ -19,6 +19,7 @@ from ..models import Model, Task, Verification
 from . import (
     check_environment,
     comparison,
+    compatible,
     environment,
     read_checked,
     recorded_manifest,
@@ -33,7 +34,33 @@ INPUTS = {"task.toml", "verification.toml", "acceptance.py", "change.patch"}
 HEX = r"^[a-f0-9]{64}$"
 
 
+class ReviewReference(Model):
+    review_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    patch_sha256: str = Field(pattern=HEX)
+    artifact_sha256: str = Field(pattern=HEX)
+    status: str
+    verdict: str | None
+    execution_type: str
+    provider: str
+    model: str | None
+    mode: str
+    iteration: int
+
+
+def references(run):
+    for record in run.report.get("reviews", []):
+        if record["patch_sha256"] == run.report["patch_sha256"]:
+            ref = ReviewReference(
+                **{key: record[key] for key in ReviewReference.model_fields}
+            )
+            read_checked(
+                run.path / "reviews" / (ref.review_id + ".json"), ref.artifact_sha256
+            )
+            yield ref
+
+
 class Bundle(Model):
+    reviews: list[ReviewReference] = Field(default_factory=list)
     version: int
     run_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     generation: str = Field(pattern=r"^(live|scripted|unknown)$")
@@ -128,6 +155,8 @@ def validate(m):
         raise ValueError("Invalid snapshot mode")
     if not INPUTS <= m.artifacts.keys() or len(m.artifacts) > MAX_FILES:
         raise ValueError("Missing or excessive bundle inputs")
+    if any(r.patch_sha256 != m.artifacts["change.patch"] for r in m.reviews):
+        raise ValueError("Review reference is for a different patch")
     for name, digest in m.artifacts.items():
         safe_name(name)
         if not re.fullmatch(HEX, digest) or (
@@ -149,6 +178,13 @@ def validate(m):
 
 
 def create(run, destination, portable=False, include_image=False):
+    if (
+        "runtime_images" in run.report
+        or run.report.get("execution_type") == "verification"
+    ):
+        raise ValueError(
+            "Local verification and harness inputs are private. Use local replay."
+        )
     if include_image and not portable:
         raise ValueError("--include-image requires --portable")
     original = recorded_manifest(run)
@@ -217,14 +253,21 @@ def create(run, destination, portable=False, include_image=False):
                 raise ValueError("Image too large")
             files["image.tar"] = image
         manifest = Bundle(
-            **{k: v for k, v in original.items() if k not in ("artifacts", "repo")},
+            **{
+                k: v
+                for k, v in original.items()
+                if k not in ("artifacts", "repo", "file_mode")
+            },
             generation=generation_type(run.report),
+            reviews=list(references(run)),
             controller=controller(),
             mode="portable" if portable else "lightweight",
             object_format="sha1" if len(base) == 40 else "sha256",
             artifacts={n: sha(p) for n, p in sorted(files.items())},
             executables=executables,
-            file_mode=(run.path / "task.toml").stat().st_mode & 0o666,
+            file_mode=original.get(
+                "file_mode", (run.path / "task.toml").stat().st_mode & 0o666
+            ),
         )
         validate(manifest)
         data = manifest.model_dump_json().encode()
@@ -337,7 +380,8 @@ def reconstruct(m, folder, repo):
         workspace.snapshot(repo.resolve(), root, m.base_commit)
     patch = folder / "change.patch"
     if re.search(
-        rb"(?m)^(GIT binary patch|.*mode (120000|160000))", patch.read_bytes()
+        rb"(?m)^(GIT binary patch|(?:old|new|new file|deleted file) mode (?:120000|160000))$",
+        patch.read_bytes(),
     ):
         raise ValueError("Unsupported patch type")
     workspace.git(root, "apply", "--index", str(patch))
@@ -346,8 +390,8 @@ def reconstruct(m, folder, repo):
         safe_name(raw.decode())
         if not info.startswith((b"100644 ", b"100755 ")):
             raise ValueError("Unsupported Git entry")
-        path = workspace.safe_file(root, raw.decode())
-        path.chmod(m.file_mode | (0o111 if info.startswith(b"100755") else 0))
+        workspace.safe_file(root, raw.decode())
+    workspace.prepare_source(root, m.file_mode)
     if tree_hash(root) != m.candidate_sha256:
         raise ValueError("Reconstructed candidate tree mismatch")
     return root
@@ -373,7 +417,7 @@ def replay_bundle(path, repo, expected):
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         m, digest = unpack(path, folder, expected)
-        if m.environment != environment() or m.controller != controller():
+        if not compatible(m.environment, environment()) or m.controller != controller():
             raise ValueError("Environment mismatch: factory, verifier or dependencies")
         root = reconstruct(m, folder, repo)
         if not available(m.image_id) and "image.tar" in m.artifacts:

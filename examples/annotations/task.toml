@@ -1,0 +1,6 @@
+id = "annotations"
+title = "Preserve annotations and record selection"
+description = "Filter by case-insensitive substring. Persist notes by selected record ID and restore selection on reload. Use the original blue save button (#164daa)."
+allowed_paths = ["app.js"]
+context = ["index.html"]
+acceptance_criteria = ["Save only to the selected record", "Filter visible records", "Keep selection on refresh", "Preserve the approved appearance"]

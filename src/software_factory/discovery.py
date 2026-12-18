@@ -1,3 +1,4 @@
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -102,9 +103,37 @@ def discover(root: Path) -> dict:
             for action in re.findall(r"\bruff[ \t]+(check|format)\b", content):
                 checks.add(f"ruff-{action}")
 
+    node = "package.json" in files
+    scripts = {}
+    if node:
+        manifests.add("package.json")
+        locks.update(files & {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"})
+        package = json.loads(_read(root / "package.json") or "{}")
+        if not isinstance(package, dict) or not isinstance(
+            package.get("scripts", {}), dict
+        ):
+            raise ValueError("Expected package.json with a scripts object")
+        if manager == "unknown":
+            manager = (
+                "pnpm"
+                if "pnpm-lock.yaml" in locks
+                else "yarn"
+                if "yarn.lock" in locks
+                else "npm"
+            )
+        scripts = {
+            key: [manager if manager in ("yarn", "pnpm") else "npm", "run", key]
+            for key in ("test", "lint", "typecheck", "dev", "test:e2e")
+            if key in package.get("scripts", {})
+        }
     return {
-        "language": "python" if python else "unknown",
+        "language": "javascript"
+        if node and "pyproject.toml" not in files
+        else "python"
+        if python
+        else "unknown",
         "package_manager": manager,
+        "suggested_commands": scripts,
         "dependency_files": sorted(manifests),
         "lock_files": sorted(locks),
         "requires_python": requires,

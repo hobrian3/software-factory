@@ -1,0 +1,12 @@
+version = 1
+[harness]
+capabilities = ["data", "commands"]
+[harness.data]
+image = "python:3.12-slim"
+command = ["python", "-B", "processor.py"]
+cases = "cases.json"
+[[harness.commands]]
+name = "lint"
+image = "software-factory-python:local"
+command = ["ruff", "check", "--no-cache", "processor.py"]
+required = false

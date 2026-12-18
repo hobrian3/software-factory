@@ -1,0 +1,421 @@
+"""One private network namespace per service. Only the app sees candidate files."""
+
+import base64
+import hashlib
+import json
+import os
+import re
+import selectors
+import subprocess
+import time
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
+from threading import Thread
+from uuid import uuid4
+
+from .. import verification
+from ..models import Verification
+from ..verification import container_command, owned_container
+from ..verification import remove_container as remove_container
+from ..verification import terminate_cleanly as terminate_cleanly
+from .config import scenario_tests
+
+DRIVER = Path(__file__).with_name("browser_worker.py")
+
+
+def fingerprint():
+    return hashlib.sha256(
+        b"".join(
+            p.read_bytes()
+            for p in (
+                DRIVER,
+                Path(__file__),
+                DRIVER.with_name("config.py"),
+                DRIVER.with_name("local.py"),
+            )
+        )
+    ).hexdigest()
+
+
+@contextmanager
+def process(root, runtime, argv, service=None, data=b"", *, browser=False):
+    name = "factory-" + uuid4().hex
+    args = container_command(root, runtime.image, name, argv)
+    options = {
+        "--cpus": runtime.cpus,
+        "--memory": f"{runtime.memory_mb}m",
+        "--memory-swap": f"{runtime.memory_mb}m",
+        "--workdir": "/app/" + runtime.cwd,
+    }
+    if browser:
+        options["--pids-limit"] = 256
+        args.insert(2, "--init")
+    if service:
+        options["--network"] = "container:" + service
+    for i, part in enumerate(args[: args.index("--entrypoint")]):
+        key = part.split("=")[0]
+        if key in options:
+            args[i] = f"{key}={options[key]}"
+        elif browser and part.startswith("--tmpfs=/tmp:"):
+            args[i] = part.replace("32m", "192m")
+    args[2:2] = [f"--env={key}={value}" for key, value in runtime.env.items()]
+    with owned_container(args, name), TemporaryFile() as stream:
+        stream.write(data)
+        stream.seek(0)
+        proc = subprocess.Popen(
+            args, stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+        try:
+            yield name, proc
+        finally:
+            with proc.stdout:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+
+
+def execute(root, runtime, argv, service=None, data=b"", *, browser=False):
+    end = time.monotonic() + runtime.timeout_seconds
+    output = bytearray()
+    with (
+        process(root, runtime, argv, service, data, browser=browser) as (_, proc),
+        selectors.DefaultSelector() as sel,
+    ):
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        while time.monotonic() < end and sel.select(max(0, end - time.monotonic())):
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk:
+                return proc.wait(timeout=5), bytes(output)
+            output.extend(chunk)
+            if len(output) > (12_000_000 if browser else 256_000):
+                return 125, b""
+        return 124, b""
+
+
+class ApplicationFailure(RuntimeError):
+    """The service started but did not stay ready."""
+
+
+def decode(raw):
+    try:
+        obj = json.loads(raw)
+        if "error" in obj and obj["error"] in (
+            "Application readiness timeout",
+            "Expected 1–16 test_ functions",
+        ):
+            if obj["error"] == "Application readiness timeout":
+                raise ApplicationFailure(obj["error"])
+            raise RuntimeError(obj["error"])
+        files = {}
+        for name, value in obj.pop("files").items():
+            if not re.fullmatch(r"[0-9]{1,2}(-diff)?\.(png|aria|zip)", name):
+                raise ValueError
+            content = base64.b64decode(value, validate=True)
+            if not content.startswith(
+                {".png": b"\x89PNG\r\n\x1a\n", ".zip": b"PK\x03\x04", ".aria": b""}[
+                    Path(name).suffix
+                ]
+            ):
+                raise ValueError
+            files[name] = content
+        if (
+            set(obj) != {"identity", "outcomes", "signals"}
+            or not obj["outcomes"]
+            or not all(
+                re.fullmatch("(test_\\w+|visual)", name)
+                and re.fullmatch(r"\w{1,80}", status)
+                for name, status in obj["outcomes"].items()
+            )
+        ):
+            raise ValueError
+        if (
+            not any(n.startswith("test_") for n in obj["outcomes"])
+            or not isinstance(obj["signals"], list)
+            or len(obj["signals"]) > 100
+        ):
+            raise ValueError
+        if set(obj["identity"]) != {"chromium", "playwright", "viewport"} or not all(
+            kind in ("console", "network", "http", "exception")
+            and isinstance(status, int)
+            for kind, status in obj["signals"]
+        ):
+            raise ValueError
+        return obj, files
+    except (AttributeError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError("Malformed browser evidence") from exc
+
+
+def browser_check(spec, inputs, service=None):
+    b = spec.browser
+    app = spec.application
+    probe = not service
+    runtime = b or spec.runtimes()["readiness"]
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp) / "driver"
+        root.mkdir()
+        root.chmod(0o755)
+        (root / ".git").mkdir()
+        (root / "driver.py").write_bytes(DRIVER.read_bytes())
+        if b and not probe:
+            source = (inputs / "acceptance.py").read_bytes()
+            (root / "scenario.py").write_bytes(source)
+            if b.baseline:
+                (root / "approved.png").write_bytes(
+                    (inputs / "approved.png").read_bytes()
+                )
+        settings = dict(
+            url=None if probe else app.ready_url,
+            wait=app.timeout_seconds,
+            probe="http" if not b else probe,
+        )
+        if b:
+            settings.update(
+                tests=[] if probe else scenario_tests(source),
+                viewport=dict(width=b.width, height=b.height),
+                headless=b.headless,
+                screenshots=b.screenshots,
+                tracing=b.tracing,
+                timeout=min(5000, b.timeout_seconds * 1000),
+            )
+        (root / "settings.json").write_text(json.dumps(settings))
+        for file in root.glob("*.*"):
+            if file.is_file():
+                file.chmod(0o444)
+        argv = ["python", "-I", "-B", "/app/driver.py"]
+        if b and not b.headless:
+            argv = ["xvfb-run", "-a", *argv]
+        limit = runtime.model_copy(
+            update={
+                "timeout_seconds": runtime.timeout_seconds
+                + (0 if probe else app.timeout_seconds)
+            }
+        )
+        code, raw = execute(root, limit, argv, service, browser=True)
+        if service and code == 125:
+            raise RuntimeError(
+                "Application unavailable or Docker could not join its private network"
+            )
+        if code:
+            raise RuntimeError(
+                "Browser or readiness worker timed out"
+                if code == 124
+                else f"Browser worker failed ({code}). Check Python, Playwright and Chromium binaries with factory doctor"
+            )
+        if probe or not b:
+            result = json.loads(raw)
+            if "error" in result:
+                raise ApplicationFailure("Application readiness timeout")
+            return result
+        result, files = decode(raw)
+        identity = result["identity"]
+        if (
+            identity["viewport"] != settings["viewport"]
+            or not all(
+                isinstance(identity[k], str)
+                and re.fullmatch(r"[0-9.]{1,48}", identity[k])
+                for k in ("chromium", "playwright")
+            )
+            or ("visual" in result["outcomes"]) != bool(b.baseline)
+        ):
+            raise ValueError("Unexpected browser evidence")
+        return result, files
+
+
+def verify_candidate(root, spec, tests, folder, image):
+    """Use the same candidate checks for delivery, local verification and replay."""
+    if isinstance(spec, Verification):
+        suite = root.parent / "test_acceptance.py"
+        suite.write_bytes(tests.read_bytes())
+        return verification.verify_candidate(root, spec, suite, image)
+    start = time.monotonic()
+    try:
+        return verify(root, spec, tests.parent, folder)
+    except ApplicationFailure as exc:
+        return dict(
+            status="failed",
+            exit_code=1,
+            duration_seconds=round(time.monotonic() - start, 3),
+            output=str(exc),
+            project_checks=[
+                dict(name="application", status="failed", required=True, exit_code=1)
+            ],
+        )
+
+
+def verify(root, spec, inputs, folder):
+    started = time.monotonic()
+    checks = []
+    files = {}
+    details = {}
+
+    def add(name, code, start, required=True, **extra):
+        checks.append(
+            dict(
+                name=name,
+                status="timeout" if code == 124 else "failed" if code else "passed",
+                exit_code=code,
+                required=required,
+                duration_seconds=round(time.monotonic() - start, 3),
+                **extra,
+            )
+        )
+
+    with ExitStack() as stack:
+        service = None
+        if app := spec.application:
+            service, proc = stack.enter_context(process(root, app, app.start))
+
+            service_started = False
+            logs = bytearray()
+
+            def drain():
+                while chunk := proc.stdout.read1(8192):
+                    logs.extend(chunk)
+                    del logs[:-65536]
+
+            def check_service():
+                code = proc.poll()
+                if code is None:
+                    return
+                if code < 0:
+                    raise RuntimeError("Docker application client interrupted")
+                if not service_started:
+                    # A short-lived app can exit between polls. Drain Docker's
+                    # diagnostics before interpreting its ambiguous exit code.
+                    reader.join(timeout=1)
+                    if reader.is_alive() or verification.docker_failed(code, logs):
+                        raise RuntimeError(
+                            "Cannot start application container. Check the image and command"
+                        )
+                raise ApplicationFailure(
+                    "Application exited before verification finished"
+                )
+
+            reader = Thread(target=drain, daemon=True)
+            reader.start()
+            end = time.monotonic() + app.timeout_seconds
+            while time.monotonic() < end:
+                check_service()
+                if (
+                    subprocess.run(
+                        ["docker", "inspect", "-f", "{{.State.Running}}", service],
+                        capture_output=True,
+                        timeout=5,
+                    ).stdout.strip()
+                    == b"true"
+                ):
+                    service_started = True
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError("Application startup timeout")
+
+            def check_browser():
+                try:
+                    return browser_check(spec, inputs, service)
+                except RuntimeError:
+                    check_service()
+                    raise
+
+            if not spec.browser:
+                check_browser()
+        for capability in spec.capabilities:
+            start = time.monotonic()
+            if capability == "browser":
+                result, media = check_browser()
+                files.update(media)
+                details["browser"] = result["identity"]
+                details["signals"] = result["signals"]
+                add(
+                    "browser",
+                    int(any(v != "passed" for v in result["outcomes"].values())),
+                    start,
+                    checks=result["outcomes"],
+                )
+            if capability == "commands":
+                for job in spec.commands:
+                    start = time.monotonic()
+                    code, raw = execute(
+                        root, job, job.command, service if job.service else None
+                    )
+                    if verification.docker_failed(code, raw, required=job.required):
+                        raise RuntimeError("Docker failed during command " + job.name)
+                    add(job.name, code, start, job.required)
+                    files[job.name + ".log"] = diagnostics(raw)
+            if capability == "data":
+                data = spec.data
+                cases = json.loads((inputs / "cases.json").read_bytes())
+                passed = 0
+                for case in cases:
+                    remaining = data.timeout_seconds - (time.monotonic() - start)
+                    if remaining <= 0:
+                        code = 124
+                        break
+                    code, raw = execute(
+                        root,
+                        data.model_copy(update={"timeout_seconds": remaining}),
+                        data.command,
+                        data=json.dumps(case["input"]).encode(),
+                    )
+                    if verification.docker_failed(code, raw):
+                        raise RuntimeError("Docker failed during data check")
+                    try:
+                        if code or json.dumps(
+                            json.loads(raw), sort_keys=True
+                        ) != json.dumps(case["expected"], sort_keys=True):
+                            break
+                    except ValueError:
+                        break
+                    passed += 1
+                add(
+                    "data",
+                    code or int(passed != len(cases)),
+                    start,
+                    checks={"passed": passed, "total": len(cases)},
+                )
+        if service:
+            check_service()
+    if service:
+        reader.join(timeout=1)
+        files["application.log"] = diagnostics(bytes(logs))
+    failures = [c for c in checks if c["required"] and c["exit_code"]]
+    evidence = {}
+    if spec.retention == "always" or failures and spec.retention == "on-failure":
+        dest = folder / "evidence"
+        dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for name, data in files.items():
+            (dest / name).write_bytes(data)
+            evidence[name] = hashlib.sha256(data).hexdigest()
+    return dict(
+        status="failed" if failures else "passed",
+        exit_code=int(bool(failures)),
+        project_checks=checks,
+        evidence=evidence,
+        duration_seconds=round(time.monotonic() - started, 3),
+        output=", ".join(diagnosis(c) for c in failures),
+        **details,
+    )
+
+
+def diagnosis(check):
+    text = f"{check['name']} {check['status']} (exit {check['exit_code']})"
+    if check["name"] == "data":
+        return text + " — check the JSON response and exit status"
+    if check["name"] == "browser":
+        outcomes = check["checks"]
+        if any(v != "passed" for k, v in outcomes.items() if k != "visual"):
+            text += " — check page interactions and saved state"
+        if outcomes.get("visual", "passed") != "passed":
+            text += " — initial render differs from approved baseline"
+    return text
+
+
+def diagnostics(raw):
+    # Keep standard diagnostics, never copy arbitrary request payloads or headers.
+    return b"\n".join(
+        re.findall(
+            rb'HTTP/1\.[01]" [0-9]{3}|\b[0-9]+ (?:passed|failed|errors?|skipped)\b|\b[A-Z][A-Za-z]+Error\b|\b[A-Z]{1,4}[0-9]{3,4}\b',
+            raw,
+        )[:128]
+    )
