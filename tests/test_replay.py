@@ -220,3 +220,20 @@ def test_stable_version_still_checks_environment(previous):
     assert not replay.compatible(
         old, {**new, "packages": {**new["packages"], "pytest": "10"}}
     )
+
+
+@pytest.mark.docker
+def test_local_timeout_replay(factory, repo, tmp_path):
+    profile = tmp_path / "timeout.toml"
+    profile.write_text(
+        'image="python:3.12-slim"\ncommand=["sleep","5"]\ntests="case.py"\ntimeout_seconds=1\n'
+    )
+    (tmp_path / "case.py").write_text("def test_case(execute): execute(None)\n")
+    result = json.loads(
+        factory("verify", "--repo", repo, "--verification", profile, "--json", code=1)
+    )
+    assert result["attempts"][0]["status"] == "timeout"
+    assert result["status"] == "failed"
+    assert json.loads(factory("metrics"))["verification"]["completed"] == 1
+    replayed = json.loads(factory("replay", result["run_id"], code=1))
+    assert replayed["matches"] and replayed["replayed"]["status"] == "timeout"

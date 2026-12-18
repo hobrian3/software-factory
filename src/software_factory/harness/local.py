@@ -207,7 +207,8 @@ def local(out, db, repo, base, task, external, capability):
             run.report["attempts"].append(result)
             replay.record(run, root, result)
             run.finish(
-                result["status"], execution_seconds=round(time.monotonic() - start, 3)
+                "failed" if result["status"] == "timeout" else result["status"],
+                execution_seconds=round(time.monotonic() - start, 3),
             )
         except BaseException as exc:
             run.finish("failed", error=type(exc).__name__)
