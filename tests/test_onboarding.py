@@ -190,3 +190,25 @@ def test_doctor_runtime_issues(factory, repo, example, monkeypatch):
     result = json.loads(factory(*args, code=2))
     assert result["docker"] == "unsupported" and not result["environment_ready"]
     assert "Linux" in result["issues"][0]
+
+
+@pytest.mark.docker
+def test_external_shipping_checks(factory, tmp_path, repo):
+    profile = tmp_path / "verification.toml"
+    profile.write_text("""version = 1
+[harness]
+capabilities = ["data"]
+[harness.data]
+image = "python:3.12-slim"
+cases = "cases.json"
+command = ["python", "-B", "-c", "import json, sys; from shipping import fee; print(fee(json.load(sys.stdin)))"]
+""")
+    (tmp_path / "cases.json").write_text(
+        '[{"input":49,"expected":5},{"input":50,"expected":0}]'
+    )
+    (repo / "shipping.py").write_text(
+        "def fee(total):\n    return 5 if total < 50 else 0\n"
+    )
+    args = ["--repo", repo, "--verification", profile]
+    assert json.loads(factory("doctor", *args))["configuration"] == "external"
+    assert "independent passed" in factory("verify", *args)
