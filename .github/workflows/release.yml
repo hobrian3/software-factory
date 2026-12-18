@@ -89,7 +89,9 @@ jobs:
           gh release download "$previous" -p '*.whl' -p SHA256SUMS -D previous
           (cd previous && grep '\.whl$' SHA256SUMS | shasum -a 256 -c -)
       - name: Assemble native archive
-        run: uv run --locked --no-dev python scripts/offline.py "$GITHUB_REF_NAME" "${{ matrix.target }}"
+        run: |
+          uv run --locked --no-dev python scripts/offline.py "$GITHUB_REF_NAME" "${{ matrix.target }}"
+          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME" dist --offline
       - name: Verify Linux offline installation and historical replay
         if: runner.os == 'Linux'
         run: |

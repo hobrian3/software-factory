@@ -1,16 +1,24 @@
 """Validate a proposed release tag and optionally audit the built distributions."""
 
-import hashlib
+import argparse
+import json
 import re
-import sys
+import subprocess
 import tarfile
+import tempfile
 import tomllib
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
+from packaging.markers import Marker
+from packaging.tags import sys_tags
+from packaging.utils import canonicalize_name, parse_wheel_filename
+
+from software_factory.distribution import digest, target
 from software_factory.replay.bundle import scan
 from software_factory.skills import NAMES
+from software_factory.updates import unpack
 
 
 def validate(tag):
@@ -47,12 +55,100 @@ def audit(files, expected, metadata, version):
             raise SystemExit(f"Potential secret in {name}") from exc
 
 
-def check_dist(directory, version):
+def audit_offline(archive, wheel, version):
+    """Audit the archive on its native runner, before running any bundled script."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = unpack(
+            archive, (archive.parent / "SHA256SUMS").read_text(), Path(tmp), version
+        )
+        manifest = json.loads((root / "manifest.json").read_text())
+        if manifest["skills"] != list(NAMES) or manifest["lock_sha256"] != digest(
+            Path("uv.lock")
+        ):
+            raise SystemExit("Incorrect skill inventory or lockfile digest")
+        expected = {"manifest.json", "SHA256SUMS"}
+        for name, source in {
+            "installer.py": Path("src/software_factory/distribution.py"),
+            "README.md": Path("scripts/offline/README.md"),
+            "install.sh": Path("scripts/offline/install.sh"),
+        }.items():
+            scan(source.read_bytes())
+            if digest(root / name) != digest(source):
+                raise SystemExit(f"Unexpected offline file: {name}")
+            expected.add(name)
+        locked = tomllib.loads(
+            subprocess.check_output(
+                [
+                    "uv",
+                    "export",
+                    "--locked",
+                    "--offline",
+                    "--no-dev",
+                    "--no-emit-project",
+                    "--format",
+                    "pylock.toml",
+                ],
+                text=True,
+            )
+        )
+        allowed = {wheel.name: digest(wheel)}
+        names = {"software-factory"}
+        for package in locked["packages"]:
+            if "marker" in package and not Marker(package["marker"]).evaluate():
+                continue
+            names.add(package["name"])
+            for file in package["wheels"]:
+                allowed[file["url"].rsplit("/", 1)[-1]] = file["hashes"]["sha256"]
+        for package in manifest["packages"]:
+            path = root / "wheels" / package["wheel"]
+            name, ver, _, tags = parse_wheel_filename(path.name)
+            if (
+                name not in names
+                or package["version"] != str(ver)
+                or canonicalize_name(package["name"]) != name
+                or not tags.intersection(sys_tags())
+                or allowed.get(path.name) != package["sha256"]
+            ):
+                raise SystemExit(f"Unexpected or incompatible wheel: {path.name}")
+            names.remove(name)
+            expected.add("wheels/" + path.name)
+            with zipfile.ZipFile(path) as z:
+                for member in license_files(z):
+                    entry = f"LICENSES/{path.stem}/{member}"
+                    if (root / entry).read_bytes() != z.read(member):
+                        raise SystemExit(f"Incorrect license: {entry}")
+                    expected.add(entry)
+        files = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
+        if (
+            names
+            or files != expected
+            or not (root / "install.sh").stat().st_mode & 0o100
+        ):
+            raise SystemExit("Incomplete or unexpected offline archive contents")
+
+
+def license_files(archive):
+    files = [
+        n
+        for n in archive.namelist()
+        if re.search(r"/(licen[cs]e|notice|copying)[^/]*$", n, re.I)
+    ]
+    if not files or any(Path(n).is_absolute() or ".." in Path(n).parts for n in files):
+        raise ValueError("Missing or unsafe license files")
+    return files
+
+
+def check_dist(directory, version, *, offline=False):
     stem = f"software_factory-{version}"
     wheel = directory / f"{stem}-py3-none-any.whl"
     source = directory / f"{stem}.tar.gz"
     sums = directory / "SHA256SUMS"
-    if set(directory.iterdir()) - {wheel, source, sums, directory / ".gitignore"}:
+    artifacts = [wheel, source]
+    if offline:
+        artifacts.append(
+            directory / f"software-factory-{version}-offline-{target()}.tar.gz"
+        )
+    if set(directory.iterdir()) - {*artifacts, sums, directory / ".gitignore"}:
         raise SystemExit("Unexpected files in distribution directory")
     modules = {
         str(p.relative_to("src")) for p in Path("src/software_factory").rglob("*.py")
@@ -105,15 +201,27 @@ def check_dist(directory, version):
         "PKG-INFO",
         version,
     )
-    sums.write_text(
-        "".join(
-            f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
-            for p in (wheel, source)
-        )
-    )
+    checksums = "".join(f"{digest(p)}  {p.name}\n" for p in artifacts)
+    if offline:
+        if sums.read_text() != checksums:
+            raise SystemExit("Release checksum mismatch")
+        audit_offline(artifacts[-1], wheel, version)
+    else:
+        sums.write_text(checksums)
 
 
 if __name__ == "__main__":
-    version = validate(sys.argv[1])
-    if len(sys.argv) == 3:
-        check_dist(Path(sys.argv[2]), version)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("tag")
+    parser.add_argument("directory", type=Path, nargs="?")
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Audit the native archive and all three checksums",
+    )
+    args = parser.parse_args()
+    version = validate(args.tag)
+    if args.directory:
+        check_dist(args.directory, version, offline=args.offline)
+    elif args.offline:
+        parser.error("--offline requires a distribution directory")

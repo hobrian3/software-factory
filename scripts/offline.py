@@ -1,7 +1,6 @@
 """Assemble a native CPython 3.12 wheelhouse from the audited release and uv.lock."""
 
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +10,7 @@ import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
-from release import check_dist, validate
+from release import check_dist, license_files, validate
 
 from software_factory import distribution
 from software_factory.skills import NAMES
@@ -23,17 +22,10 @@ def describe(wheel, licenses):
         info = BytesParser().parsebytes(archive.read(meta))
         folder = licenses / wheel.stem
         folder.mkdir(parents=True)
-        for name in archive.namelist():
-            if re.search(r"/(licen[cs]e|notice|copying)[^/]*$", name, re.I):
-                # Preserve separate notices even when vendored libraries use the same name.
-                path = Path(name)
-                if path.is_absolute() or ".." in path.parts:
-                    raise ValueError(f"Unsafe license path: {name}")
-                dest = folder / path
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(archive.read(name))
-        if not any(folder.iterdir()):
-            raise ValueError(f"Missing license for {wheel.name}")
+        for name in license_files(archive):
+            dest = folder / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(archive.read(name))
     return dict(
         name=info["Name"],
         version=info["Version"],
