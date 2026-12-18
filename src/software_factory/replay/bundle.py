@@ -380,7 +380,8 @@ def reconstruct(m, folder, repo):
         workspace.snapshot(repo.resolve(), root, m.base_commit)
     patch = folder / "change.patch"
     if re.search(
-        rb"(?m)^(GIT binary patch|.*mode (120000|160000))", patch.read_bytes()
+        rb"(?m)^(GIT binary patch|(?:old|new|new file|deleted file) mode (?:120000|160000))$",
+        patch.read_bytes(),
     ):
         raise ValueError("Unsupported patch type")
     workspace.git(root, "apply", "--index", str(patch))

@@ -276,3 +276,17 @@ def test_bundle_rejects_broker_drift(factory, archive, monkeypatch):
         "bundle", "verify", archive, code=1
     )
     assert "Environment mismatch" in factory("replay", "--bundle", archive, code=2)
+
+
+def test_mode_text_in_patch(factory, repo, example, tmp_path, run_id):
+    fixtures = tmp_path / "fixtures"
+    fixtures.mkdir()
+    proposal = json.loads((example / "fixtures/1.json").read_text())
+    proposal["files"][0]["content"] += "\n# new file mode 120000 or mode 160000\n"
+    (fixtures / "1.json").write_text(json.dumps(proposal))
+    key = submit(factory, repo, example, "--fixtures", fixtures)
+    path = tmp_path / "mode.tar"
+    factory("bundle", "create", key, "--portable", "--output", path)
+    assert (
+        json.loads(factory("bundle", "verify", path, code=1))["integrity"] == "verified"
+    )
