@@ -11,10 +11,11 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .. import replay, verification
+from .. import replay
 from ..artifacts import Run, now, write
 from ..models import Task
 from ..replay.bundle import safe_name, scan
+from ..verification.engine import image_id
 from ..workspace import git, prepare_source, safe_file, snapshot
 from . import terminate_cleanly, verify_candidate
 from .config import PRESETS, Harness, inputs, parse, pin, preset_names
@@ -223,11 +224,7 @@ def local(out, db, repo, base, task, external, capability, *, hints=None):
                 patch_attempt=1, patch_sha256=digest, patch="change.patch"
             )
             pin(run, spec)
-            image = (
-                spec.image
-                if isinstance(spec, Harness)
-                else verification.image_id(spec.image)
-            )
+            image = spec.image if isinstance(spec, Harness) else image_id(spec.image)
             run.report.update(image_id=image)
             result = verify_candidate(
                 root,

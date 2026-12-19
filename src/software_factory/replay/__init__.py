@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from .. import harness, models, verification, workspace
 from ..artifacts import Run, now, outcome_fields, write
 from ..harness.config import Harness, parse, resolve
+from ..verification.engine import image_id
 
 
 def environment():
@@ -134,6 +135,7 @@ def compatible(previous, current):
         ("0.5.0", "0.6.1"),
         ("0.6.0.dev0", "0.6.1"),
         ("0.6.0", "0.6.1"),
+        ("0.8.0", "0.8.1"),
         ("0.6.1", "0.7.0"),
         ("0.6.1", "0.8.0"),
         ("0.7.0", "0.8.0"),
@@ -169,7 +171,7 @@ def check_environment(manifest):
     require_compatible(manifest["environment"])
     image = manifest["image_id"]
     try:
-        if verification.image_id(image) != image:
+        if image_id(image) != image:
             raise ValueError("Environment mismatch: Docker image ID")
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError(f"Required Docker image unavailable: {image}") from exc

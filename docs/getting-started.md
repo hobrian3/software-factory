@@ -4,20 +4,17 @@ Allow 10–15 minutes with prerequisites and image access ready. You will check 
 
 ## 1. Install and prepare the check image
 
-**Software Factory checkout.** Start at the root of the reviewed v0.6.1 checkout on Linux. You need Python 3.12, uv, Git with a commit identity and a local Docker Engine using cgroup v2. Check `docker info` before continuing.
+**Software Factory checkout.** Run the [workstation checks](reference.md#workstation-checks) first. Start at the root of this reviewed checkout on Linux with a Git commit identity for the sample. The commands below assume a fresh installation and approved network access. For an existing CLI, see [upgrades](reference.md#upgrades-and-rollback). For a disconnected machine, follow [offline installation](reference.md#offline-installation) and [transfer the images](reference.md#offline-verification), then continue at step 2.
 
 ```sh
-factory_root="$PWD"
 uv tool install .
 export PATH="$(uv tool dir --bin):$PATH"
 factory --help
-docker pull python:3.12-slim
+docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
 sh examples/python/build-image.sh
 ```
 
 The build uses Factory's lockfile to install pytest, Ruff and their dependencies in `software-factory-python:local`. The shipping example uses only the Python standard library. Your project's host virtual environment is invisible to the container. For extra libraries, follow the [src-layout invoice project](../examples/invoices/README.md) to build a locked image and select it in a versioned profile. Never mount credentials or run an untrusted setup script on the host.
-
-On a disconnected machine, use the [offline installer](reference.md#offline-installation) and [transfer the verification images](reference.md#offline-verification) before running the checks.
 
 ## 2. Start with a committed repository
 
@@ -76,7 +73,7 @@ factory doctor --repo .
 factory verify --repo .
 ```
 
-Expect `"environment_ready": true`, `"configuration": "committed"` and `"verification_ready": true`. Doctor checks prerequisites. Only verification runs the project tests. Look for `pytest passed (exit 0)` and `development passed`. If readiness fails, follow the [reported issue](reference.md#troubleshooting) before editing the code.
+Expect `"environment_ready": true`, `"configuration": "committed"` and `"verification_ready": true`. If [doctor](reference.md#readiness) reports a problem, resolve it before running verification. Only verification runs the project tests. Look for `pytest passed (exit 0)` and `development passed`. See [troubleshooting](reference.md#troubleshooting) for failed checks.
 
 ## 4. Break the boundary and fix it
 
@@ -183,4 +180,4 @@ factory run --repo . --task ../tasks/task.toml \
 
 Review the result with `factory inspect RUN_ID` and `factory diff RUN_ID`. A functional delivery must fail its baseline and pass on the candidate. Do not weaken assertions to manufacture a failing baseline for a refactor.
 
-When finished, run `unset FACTORY_HOME` to restore the default state location and `cd "$factory_root"` to return to the Factory checkout. Keep `$lab` for future replay.
+When finished, run `unset FACTORY_HOME` to restore the default state location. Keep `$lab` for future replay.

@@ -2,6 +2,13 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.8.1 — Docker cgroup v1 and v2 compatibility
+
+[Release notes](.github/releases/v0.8.1.md)
+
+- Support both Linux cgroup versions and reject engines missing required resource controls before verification.
+- Add isolated project checks for Factory and document workstation readiness, offline setup and troubleshooting.
+
 ## v0.8.0 — Managed Dependency Preparation
 
 **Local preview.** [Review notes](.github/releases/v0.8.0.md)

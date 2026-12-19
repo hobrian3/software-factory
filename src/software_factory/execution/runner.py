@@ -12,7 +12,7 @@ from ..harness.config import Harness
 from ..harness.requirements import coverage, outcomes, reproduced
 from ..models import Request, Task, Verification
 from ..test_quality import flags, test_path
-from ..verification import image_id
+from ..verification.engine import image_id
 from .repair import recheck
 from .review import gate
 

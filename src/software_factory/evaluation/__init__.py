@@ -18,6 +18,7 @@ from ..metrics import measurements
 from ..models import Check, Verification
 from ..replay import read_checked, reconstruct, recorded_manifest
 from ..test_quality import flags
+from ..verification.engine import image_id
 from .corpus import BASE, CASES
 
 PROFILE = b"""image = "python:3.12-slim"
@@ -149,7 +150,7 @@ def test_contract(execute):
                 timeout_seconds=15,
             )
             probe = verification.project_check(
-                root, verification.image_id("software-factory-python:local"), check
+                root, image_id("software-factory-python:local"), check
             )
             write(run.path / "probe.json", probe)
     write(run.path / "holdout.json", result)
@@ -257,7 +258,7 @@ def select(suite):
 def setup(out):
     directory = out / "evaluations" / uuid4().hex
     directory.mkdir(mode=0o700, parents=True)
-    image = verification.image_id("python:3.12-slim")
+    image = image_id("python:3.12-slim")
     (directory / "verification.toml").write_bytes(
         PROFILE.replace(b"python:3.12-slim", image.encode())
     )

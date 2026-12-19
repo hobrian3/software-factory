@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, ValidationError, field_validator, model_validator
 
 from ..models import Command, Model, Text, Verification
-from ..verification import image_id
+from ..verification.engine import image_id
 from ..workspace import safe_file
 
 PRESETS = {

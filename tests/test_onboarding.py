@@ -115,6 +115,37 @@ def test_doctor_docker_unavailable(factory, repo, monkeypatch):
     assert "docker info" in str(data["issues"])
 
 
+@pytest.mark.parametrize(
+    ("engine", "ready"),
+    [("linux 1", True), ("linux 2", True), ("linux 3", False), ("linux", False)],
+)
+def test_doctor_cgroups(factory, repo, example, monkeypatch, engine, ready):
+    def docker(args, **kwargs):
+        return engine if args[:2] == ["docker", "info"] else "sha256:" + "a" * 64
+
+    monkeypatch.setattr("subprocess.check_output", docker)
+    args = ["doctor", "--repo", repo, "--verification", example / "data.toml"]
+    data = json.loads(factory(*args, code=0 if ready else 2))
+    assert data["environment_ready"] is ready
+    assert data["verification_ready"] is ready
+    if not ready:
+        assert data["docker"] == "unsupported"
+        assert "cgroup v1 or v2" in str(data["issues"])
+
+
+@pytest.mark.parametrize("version", ["1", "2"])
+def test_missing_docker_limits(factory, repo, example, monkeypatch, version):
+    def limited(args, **kwargs):
+        assert args[:2] == ["docker", "info"]
+        return f"linux {version} limited"
+
+    monkeypatch.setattr("subprocess.check_output", limited)
+    args = ["--repo", repo, "--verification", example / "data.toml"]
+    data = json.loads(factory("doctor", *args, code=2))
+    assert data["docker"] == "unsupported" and not data["verification_ready"]
+    assert "CPU quotas" in factory("verify", *args, code=2)
+
+
 def test_doctor_empty_or_invalid_configuration(factory, repo, monkeypatch):
     monkeypatch.setattr("subprocess.check_output", lambda *a, **kw: "linux 2")
     info = json.loads(factory("onboard", "--repo", repo, "--write"))

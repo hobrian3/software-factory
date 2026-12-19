@@ -1,6 +1,6 @@
 # Verify a two-requirement feature
 
-Run this local exercise from a reviewed v0.7 checkout on Linux with Git, uv, Python 3.12 and Docker using cgroup v2. It needs no provider account, telemetry service or OpenTelemetry SDK. A Python program reads synthetic records on stdin and writes JSON. The operator keeps the [mapping](requirements.toml), [profile](verification.toml), [cases](cases.json) and scripted proposals outside the target.
+Start at the root of the reviewed checkout after the [workstation checks](../../docs/reference.md#workstation-checks). It needs no provider account, telemetry service or OpenTelemetry SDK. A Python program reads synthetic records on stdin and writes JSON. The operator keeps the [mapping](requirements.toml), [profile](verification.toml), [cases](cases.json) and scripted proposals outside the target.
 
 ## Install and create a disposable repository
 
@@ -13,7 +13,7 @@ uv venv --python 3.12 "$lab/venv"
 uv pip install --python "$lab/venv/bin/python" "$lab"/software_factory-*.whl
 export PATH="$lab/venv/bin:$PATH"
 export FACTORY_HOME="$lab/history"
-docker pull python:3.12-slim
+docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
 example="$PWD/examples/spans"
 target="$(sh "$example/setup.sh")"
 git -C "$target" log -1 --oneline
