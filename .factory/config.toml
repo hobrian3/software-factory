@@ -5,16 +5,16 @@ capabilities = ["commands"]
 
 [[harness.commands]]
 name = "pytest"
-image = "software-factory-self:0.9.0"
+image = "software-factory-self:0.9.1"
 command = ["tini", "--", "python", "-m", "pytest", "-p", "no:cacheprovider", "-q", "-m", "not docker"]
 timeout_seconds = 180
 
 [[harness.commands]]
 name = "ruff-check"
-image = "software-factory-self:0.9.0"
+image = "software-factory-self:0.9.1"
 command = ["ruff", "check", "."]
 
 [[harness.commands]]
 name = "ruff-format"
-image = "software-factory-self:0.9.0"
+image = "software-factory-self:0.9.1"
 command = ["ruff", "format", "--check", "."]

@@ -75,7 +75,7 @@ Each repair must pass the original suite and every retained reproduction check b
 
 ## Isolation and limits
 
-[Managed preparation](managed-dependencies.md) is a separate operator action. Only the host downloader reads registry tokens. A fixed network-isolated recipe installs hash-checked artifacts. The command harness checks the reconstructed manifests against the pinned image before executing any managed job. Neither the provider nor replay receives a machine profile.
+[Managed preparation](managed-dependencies.md) is a separate operator action. Only the host downloader reads package tokens. Docker handles image authentication. For [operator-pinned bases](managed-dependencies.md#approved-docker-bases), the prepared label binds project inputs to the logical base, approved digest, platform and local identity. New work checks the private receipt and any remaining preparation profile. Replay uses the original image ID and receipt without consulting current pins. A fixed network-isolated recipe installs hash-checked artifacts. The command harness checks the reconstructed manifests against the pinned image before executing any managed job. Neither the provider nor replay receives a machine profile.
 
 The design assumes one trusted local operator. It relies on the operator's Git configuration, factory installation, Docker daemon, images, and acceptance code. Treat repository contents, proposals, and candidate output as untrusted.
 

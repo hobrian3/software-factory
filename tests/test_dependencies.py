@@ -27,7 +27,7 @@ def test_sources_and_locks(lab, factory):
     info = json.loads(factory("onboard", "--repo", repo, "--project", "frontend"))
     assert info["package_manager"] == "npm"
     assert set(info["suggested_commands"]) == {"test", "build"}
-    sources, _, _ = deps.settings(profile, repo)
+    sources, _, _, _ = deps.settings(profile, repo)
     files = deps.project_files(repo, "frontend", "npm")
     assert len(deps.npm_plan(files, sources)) == 2
     lock = root / "package-lock.json"
@@ -53,7 +53,7 @@ def test_sources_and_locks(lab, factory):
 
 def test_before_fetch(lab, monkeypatch, factory):
     repo, profile, _, requests = lab
-    monkeypatch.setattr(deps, "inspect_base", lambda _: "unused")
+    monkeypatch.setattr(deps, "inspect_base", lambda *_: "unused")
     args = [
         "prepare",
         "--repo",
@@ -110,7 +110,7 @@ def test_redacted_policy(repo, factory, tmp_path):
 
 def test_tls_and_redirect(lab, tmp_path):
     repo, path, _, requests = lab
-    sources, ca, _ = deps.settings(path, repo)
+    sources, ca, _, _ = deps.settings(path, repo)
     origin = sources["python"][0].removesuffix("simple/")
     assert registry.fetch(origin, origin + "simple/", ca) == b""
     for url, match in [
@@ -307,7 +307,9 @@ def test_python_only_and_no_user_config(tmp_path, monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://private.invalid")
     monkeypatch.setenv("SSL_CERT_FILE", "missing")
     assert deps.settings(path, repo)[2] == ""
-    monkeypatch.setattr(deps, "inspect_base", lambda kind: {"python": "cached"}[kind])
+    monkeypatch.setattr(
+        deps, "inspect_base", lambda kind, *_: {"python": "cached"}[kind]
+    )
     assert deps.diagnose(path, repo, False)["base_images"] == {"python": "cached"}
     (repo / "pyproject.toml").write_text(
         '[[tool.uv.index]]\nurl="https://other.invalid"'
@@ -318,7 +320,7 @@ def test_python_only_and_no_user_config(tmp_path, monkeypatch):
 
 def test_disallowed_wheel_destination(lab, tmp_path, monkeypatch):
     repo, profile, _, requests = lab
-    sources, ca, proxy = deps.settings(profile, repo)
+    sources, ca, proxy, _ = deps.settings(profile, repo)
     calls = []
 
     def index(base, url, *args):
@@ -347,7 +349,7 @@ def test_machine_settings_do_not_enable_ambient_key_logging(lab, monkeypatch, tm
     repo, profile, _, _ = lab
     log = tmp_path / "tls-debug"
     monkeypatch.setenv("SSLKEYLOGFILE", str(log))
-    sources, ca, _ = deps.settings(profile, repo)
+    sources, ca, _, _ = deps.settings(profile, repo)
     registry.fetch(sources["python"][0], sources["python"][0], ca)
     assert not log.exists()
     profile.write_text(
@@ -369,7 +371,7 @@ def test_machine_settings_do_not_enable_ambient_key_logging(lab, monkeypatch, tm
 )
 def test_incomplete_direct_lock(lab, factory, monkeypatch, name, field):
     repo, profile, _, requests = lab
-    monkeypatch.setattr(deps, "inspect_base", lambda _: "unused")
+    monkeypatch.setattr(deps, "inspect_base", lambda *_: "unused")
     monkeypatch.setattr(deps, "build", lambda *a, **kw: pytest.fail("unexpected build"))
     path = repo / "frontend/package-lock.json"
     lock = json.loads(path.read_bytes())
@@ -417,9 +419,129 @@ def test_direct_lock_requirements(lab, group, optional):
         if group == "peerDependencies" and optional:
             root["peerDependenciesMeta"] = {"extra": {"optional": True}}
     files = {"package.json": json.dumps(package), "package-lock.json": json.dumps(lock)}
-    sources, _, _ = deps.settings(profile, repo)
+    sources, _, _, _ = deps.settings(profile, repo)
     if optional:
         assert len(deps.npm_plan(files, sources)) == 2
     else:
         with pytest.raises(registry.RegistryError, match="Incomplete npm lockfile"):
             deps.npm_plan(files, sources)
+
+
+def test_private_bases_per_operation(lab, monkeypatch, tmp_path):
+    repo, profile, _, requests = lab
+    python = "approved.example:5000/team/python@sha256:" + "a" * 64
+    node = "approved.example:5000/team/node@sha256:" + "b" * 64
+    profile.write_text(
+        profile.read_text()
+        + f'\n[docker.base_images]\n"docker.io/library/python:3.12-slim"="{python}"\n'
+    )
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(deps.base_images, "platform", lambda: "linux/amd64")
+    inspected = []
+
+    def inspect(ref):
+        inspected.append(ref)
+        return dict(
+            Id="sha256:" + "c" * 64,
+            RepoDigests=[ref],
+            Os="linux",
+            Architecture="amd64",
+            RootFS={"Layers": ["layer"]},
+        )
+
+    monkeypatch.setattr(deps.base_images, "inspect_image", inspect)
+    with pytest.raises(registry.RegistryError, match="node:22-alpine"):
+        deps.diagnose(profile, repo, True)
+    with pytest.raises(registry.RegistryError, match="node:22-alpine"):
+        deps.prepare(profile, repo, "frontend", "npm", "factory-deps:ui")
+    config = repo / ".factory/config.toml"
+    original = config.read_text()
+    config.write_text(original + "\n[docker.base_images]\n")
+    with pytest.raises(registry.RegistryError, match="private operator"):
+        deps.prepare(profile, repo, "backend", "pip", "factory-deps:test")
+    config.write_text(original)
+    assert not requests and not inspected
+    report = deps.diagnose(profile, repo, False, {"python"})
+    assert report["bases"]["python"]["digest"] == "verified"
+    assert report["bases"]["python"]["builder"] == "untested"
+    assert "approved.example" not in json.dumps(report)
+    assert inspected == [python] and not requests
+    builds = []
+
+    def build(tmp, base, recipe, secrets, *, image):
+        builds.append((base.reference, image))
+        raise registry.RegistryError("stop after planning")
+
+    monkeypatch.setattr(deps, "build", build)
+    monkeypatch.setattr(deps.shutil, "which", lambda _: __file__)
+    for tool in ("pip", "uv", "npm"):
+        if tool == "npm":
+            assert inspected == [python] * 3
+            profile.write_text(profile.read_text() + f'"node:22-alpine"="{node}"\n')
+        with pytest.raises(registry.RegistryError, match="stop after planning"):
+            deps.prepare(
+                profile,
+                repo,
+                "frontend" if tool == "npm" else "backend",
+                tool,
+                "factory-deps:" + tool,
+            )
+    assert builds == [
+        (python, "factory-deps:pip"),
+        (python, "factory-deps:uv"),
+        (node, "factory-deps:npm"),
+    ]
+
+
+@pytest.mark.docker
+def test_mapped_preparation_and_replay(lab, factory, tmp_path, monkeypatch):
+    repo, profile, suffix, _ = lab
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "private"))
+    pins = {}
+    for kind, name in deps.BASE.items():
+        pin = deps.inspect_base(kind, name).reference
+        pins[name] = "docker.io/library/" + pin.removeprefix("docker.io/library/")
+    mapping = "".join(f'"{k}"="{v}"\n' for k, v in pins.items())
+    profile.write_text(profile.read_text() + "\n[docker.base_images]\n" + mapping)
+    images = []
+    try:
+        for kind, tool, project in [
+            ("python", "pip", "backend"),
+            ("npm", "npm", "frontend"),
+        ]:
+            tag = f"factory-deps:{kind}-{suffix}"
+            images.append(tag)
+            raw = factory(
+                "prepare",
+                "--repo",
+                repo,
+                "--operator",
+                profile,
+                "--tool",
+                tool,
+                "--project",
+                project,
+                "--image",
+                tag,
+            )
+            approval = pins[deps.BASE[kind]]
+            assert approval not in raw
+            assert json.loads(raw)["base"]["digest"] == approval.split("@")[1]
+        doctor = json.loads(factory("doctor", "--repo", repo, "--operator", profile))
+        assert all(
+            base["digest"] == "verified"
+            for base in doctor["operator"]["bases"].values()
+        )
+        monkeypatch.setenv("FACTORY_OFFLINE", "1")
+        args = ["verify", "--repo", repo, "--json"]
+        result = json.loads(factory(*args))
+        digest = pins[deps.BASE["python"]].split("@")[1]
+        profile.write_text(profile.read_text().replace(digest, "sha256:" + "0" * 64))
+        assert "pin changed" in factory(*args, code=2)
+        replay = json.loads(factory("replay", result["run_id"]))
+        assert replay["matches"] and replay["replayed"]["status"] == "passed"
+    finally:
+        for tag in images:
+            subprocess.run(
+                ["docker", "image", "rm", "--no-prune", tag], capture_output=True
+            )

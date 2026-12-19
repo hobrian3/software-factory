@@ -2,6 +2,13 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.9.1 — Operator-approved Docker bases
+
+[Release notes](.github/releases/v0.9.1.md)
+
+- Map managed Python and Node bases to approved registry digests in a private operator profile.
+- Check the selected Linux platform and keep private evidence for offline verification and replay.
+
 ## v0.9.0 — Final image verification and persistent findings
 
 [Release notes](.github/releases/v0.9.0.md)

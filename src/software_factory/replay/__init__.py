@@ -137,6 +137,7 @@ def compatible(previous, current):
         ("0.6.0", "0.6.1"),
         ("0.8.0", "0.8.1"),
         ("0.8.1", "0.9.0"),
+        ("0.9.0", "0.9.1"),
         ("0.6.1", "0.7.0"),
         ("0.6.1", "0.8.0"),
         ("0.7.0", "0.8.0"),
@@ -210,7 +211,7 @@ def reconstruct(folder: Path, manifest):
 
 def reverify(run: Run):
     manifest = recorded_manifest(run)
-    result = verify_snapshot(run, manifest, run, manifest)
+    result = verify_snapshot(run, manifest, run, manifest, replay=True)
     report = comparison(manifest, run.report["manifest_sha256"], result)
     if mapping := manifest.get("requirements"):
         from ..harness.requirements import coverage
@@ -228,7 +229,7 @@ def reverify(run: Run):
         profile = recorded_manifest(check)
         if check.report["manifest_sha256"] != probe["manifest_sha256"]:
             raise ValueError("Review check manifest changed")
-        actual = verify_snapshot(run, manifest, check, profile)
+        actual = verify_snapshot(run, manifest, check, profile, replay=True)
         matches = outcome_fields(actual) == probe["outcome"]
         report.setdefault("review_checks", []).append(
             dict(
@@ -239,7 +240,7 @@ def reverify(run: Run):
     return report
 
 
-def verify_snapshot(candidate, snapshot, run, manifest):
+def verify_snapshot(candidate, snapshot, run, manifest, *, replay=False):
     """Execute pinned verification inputs against an independently pinned tree."""
     check_environment(manifest)
     image = manifest["image_id"]
@@ -273,7 +274,12 @@ def verify_snapshot(candidate, snapshot, run, manifest):
                     )
             resolve(spec, meta["images"])
         result = harness.verify_candidate(
-            root, spec, folder / "acceptance.py", folder, image
+            root,
+            spec,
+            folder / "acceptance.py",
+            folder,
+            image,
+            **({"replay": True} if replay and isinstance(spec, Harness) else {}),
         )
         if isinstance(spec, Harness) and result.get("browser") != meta["browser"]:
             raise ValueError("Browser environment mismatch")

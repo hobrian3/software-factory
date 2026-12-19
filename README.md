@@ -10,7 +10,7 @@ Write the change yourself, use Codex or GitHub Copilot directly, or delegate a t
 
 - **Host** — Python 3.12+ and Git with a committed target. The walkthrough uses Linux x86_64 and uv. Metadata discovery works without Docker.
 - **Verification** — a local Docker CLI and Linux engine with cgroup v1 or v2 and CPU, memory, swap and PID limits. Cache the matching images with the project's runtime and dependencies inside.
-- **Optional** — provider CLIs and credentials for live calls, a browser image for browser checks, or BuildKit for managed dependency preparation. [Standalone startup checks](docs/final-image.md) need a prebuilt service and a trusted local probe image.
+- **Optional** — provider CLIs and credentials for live calls, a browser image for browser checks, or BuildKit and preloaded [managed Python and Node bases](docs/managed-dependencies.md#approved-docker-bases) for dependency preparation. Private registry pins belong in your operator profile. [Standalone startup checks](docs/final-image.md) need a prebuilt service and a trusted local probe image.
 
 [Check your workstation before installation](docs/reference.md#workstation-checks) · [Offline installation](docs/reference.md#offline-installation) · [Transfer check images](docs/reference.md#offline-verification)
 
