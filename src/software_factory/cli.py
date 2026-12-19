@@ -870,7 +870,7 @@ def doctor(
     from .harness import browser_check
     from .harness.config import resolve
     from .harness.local import policy
-    from .verification import image_id
+    from .verification.engine import check_engine, image_id
     from .workspace import snapshot
 
     repo = repo.resolve()
@@ -888,15 +888,11 @@ def doctor(
         issues.append("Install Git and select a repository root with a committed HEAD.")
 
     try:
-        engine = subprocess.check_output(
-            ["docker", "info", "--format", "{{.OSType}} {{.CgroupVersion}}"],
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=10,
-        ).strip()
-        data["docker"] = "ready" if engine == "linux 2" else "unsupported"
-        if data["docker"] == "unsupported":
-            issues.append("Use a Linux Docker engine with cgroup v2.")
+        check_engine()
+        data["docker"] = "ready"
+    except ValueError as exc:
+        data["docker"] = "unsupported"
+        issues.append(str(exc))
     except (OSError, subprocess.SubprocessError):
         issues.append(
             "Install or start Docker and check daemon permissions with docker info."

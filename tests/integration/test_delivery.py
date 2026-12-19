@@ -84,8 +84,29 @@ assert os.listdir('/sys/class/net')==['lo']
 assert not Path('/var/run/docker.sock').exists()
 assert not Path('/app/.git/config').exists()
 assert not Path('/app/test_case.py').exists()
-assert Path('/sys/fs/cgroup/pids.max').read_text().strip()=='64'
-assert Path('/sys/fs/cgroup/memory.max').read_text().strip()=='536870912'
+root = Path('/sys/fs/cgroup')
+if (root / 'cgroup.controllers').exists():
+    assert (root / 'pids.max').read_text().strip() == '64'
+    assert (root / 'memory.max').read_text().strip() == '536870912'
+    assert (root / 'memory.swap.max').read_text().strip() == '0'
+    quota, period = (root / 'cpu.max').read_text().split()
+else:
+    # v1 can expose the controller hierarchy or just this container's subtree.
+    groups = {}
+    for line in Path('/proc/self/cgroup').read_text().splitlines():
+        _, controllers, path = line.split(':', 2)
+        for controller in controllers.split(','):
+            mount = root / controller
+            if not mount.is_dir():
+                mount = root / controllers
+            leaf = mount / path.lstrip('/')
+            groups[controller] = leaf if leaf.is_dir() else mount
+    assert (groups['pids'] / 'pids.max').read_text().strip() == '64'
+    for name in ('memory.limit_in_bytes', 'memory.memsw.limit_in_bytes'):
+        assert (groups['memory'] / name).read_text().strip() == '536870912'
+    quota = (groups['cpu'] / 'cpu.cfs_quota_us').read_text()
+    period = (groups['cpu'] / 'cpu.cfs_period_us').read_text()
+assert int(quota) == int(period) > 0
 try:
     Path('processor.py').write_text('bad')
 except OSError:

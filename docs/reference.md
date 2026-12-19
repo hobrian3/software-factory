@@ -4,6 +4,41 @@
 
 Run project commands from the target repository and `examples/` scripts from the Software Factory checkout. If your shell can't find `factory` after installation, add the directory printed by `uv tool dir --bin` to `PATH`.
 
+## Workstation checks
+
+Run these before installing from this checkout. They read local settings and contact the selected Docker daemon. The Python lookup disables downloads.
+
+```sh
+uname -sm
+git --version
+uv --version
+uv python find --offline --no-python-downloads --system '>=3.12'
+docker context show
+docker version --format 'client={{.Client.Version}} server={{.Server.Version}}'
+docker info --format 'os={{.OSType}} arch={{.Architecture}} cgroup={{.CgroupVersion}}'
+docker info --format 'cpu_period={{.CPUCfsPeriod}} cpu_quota={{.CPUCfsQuota}} memory={{.MemoryLimit}} swap={{.SwapLimit}} pids={{.PidsLimit}}'
+```
+
+Expect a Python path, a reachable local server, `os=linux`, `cgroup=1` or `cgroup=2`, and five `true` values. The engine reports its own architecture and cgroup version, which can differ from the host. See [troubleshooting](#troubleshooting) if a check fails.
+
+| Where | Requirements |
+| --- | --- |
+| CLI host | Python 3.12+ for a standard install, POSIX file locking and process signals, Git and a committed target for project commands. Installation supplies Typer 0.16+, Pydantic 2.10+ and pytest 8+. The checkout walkthrough and offline installer use uv. Git needs a commit identity to create the sample. |
+| Verification host | Docker CLI on PATH, access to a local Linux Docker daemon and writable temporary space. Keep private run state outside the repository. The daemon must be able to bind-mount the temporary checkout read-only. |
+| Check image | Cache each profile image for the engine architecture. Include the runtime, tools and project dependencies. Checks run as UID 65534 with read-only source, writable temporary storage and no external network. Host packages are unavailable. |
+| Optional features | [Live agents](#live-agents) need the selected CLI and authentication. [Browser checks](#browser-checks) need the browser image. [Managed preparation](managed-dependencies.md) needs BuildKit and the selected base images. Ordinary verification needs no model account or host Node installation. |
+
+### Tested scope
+
+- **Linux x86_64** — tested the baseline suite with Docker Engine 29.9.1 on cgroup v2, Git 2.43.0, CPython 3.12 and uv 0.13.3. Tested the candidate's doctor and effective container limits with Docker Engine 26.1.5 in isolated x86_64 Linux VMs using cgroup v1 and v2. The CLI rejected missing limits on both versions. The Linux x86_64 offline installation passed with networking disabled. Factory sets no numeric Git or Docker minimum.
+- **Unverified here** — newer Python versions meet the standard package's version constraint but were not exercised. The [offline installer](#offline-installation) also targets native Apple Silicon. Verification on macOS, Linux ARM64, WSL, Docker Desktop, Rancher Desktop and Podman remains unverified. Native Windows lacks the POSIX APIs the CLI imports. Factory calls `docker` directly and has no `nerdctl` backend.
+
+### Corporate workstations
+
+Confirm the approved Docker context and permission to run Linux containers, enforce limits and share the temporary checkout with the engine. For a Rancher Desktop trial, use [dockerd (moby)](https://docs.rancherdesktop.io/ui/preferences/container-engine/general/) with the Docker CLI. A version string alone cannot confirm isolation. After installation, run the [readiness checks](#readiness) and verify a disposable project before using private code.
+
+Use the approved package index, proxy and CA for installation. Configure registry trust separately for Docker image pulls. [Managed dependency settings](managed-dependencies.md#operator-settings) apply to preparation only. Keep credentials outside the source tree. If outbound access is blocked, arrange [offline installation](#offline-installation) and [image transfer](#offline-verification) in advance.
+
 ## Project setup
 
 For locked Python, npm or mixed repositories see [managed dependencies](managed-dependencies.md). It covers subproject discovery, machine trust, explicit preparation and offline execution.
@@ -22,14 +57,13 @@ For Software Factory itself, run `sh scripts/build-self-image.sh` from the revie
 
 ### Readiness
 
-Run `factory doctor --repo .` after committing reviewed settings, or include
-`--verification PATH` to check an external profile. The v0.6.1 JSON preserves
-`head`, `image` or `images`, and optional `browser` details. Read these new fields
-before starting verification.
+Run `factory doctor --repo .` after committing reviewed settings, or include `--verification PATH` for an external profile. Doctor and verification check the engine's [reported limits](#workstation-checks) before resolving images. Docker can otherwise discard a requested limit when the kernel lacks its controller.
 
 - `environment_ready` means a committed Git root and supported Docker engine were detected. `docker` is `ready`, `unavailable` or `unsupported`.
 - `configuration` identifies a valid `committed` or `external` profile. Other results are `unchecked`, `missing`, `uncommitted` and `invalid` (including empty checks). `capabilities` lists the configured checks when parsing succeeds.
-- `verification_ready` also requires available images and a successful browser probe if applicable. `issues` explains blockers. Doctor does not execute project tests, evaluate every local edit or guarantee installed application dependencies.
+- `verification_ready` also requires available images and a successful browser probe if applicable. `issues` explains blockers. Doctor does not run project tests, inspect every edit, prove bind mounts work or measure kernel enforcement.
+
+From the reviewed Factory checkout with development dependencies and `python:3.12-slim` cached, run `uv run --offline pytest -q tests/integration/test_delivery.py::test_isolation_and_timeout` to check effective CPU, memory, swap and PID limits and timeout cleanup.
 
 The `scope` field reminds you to run `factory verify` to exercise application imports. The [invoice example](../examples/invoices/README.md) demonstrates a ready image with a missing dependency.
 
@@ -294,6 +328,10 @@ Expect `verification_ready` to be true and `development passed`. A missing image
 
 ## Offline installation
 
+Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, tar with gzip support, a SHA-256 utility and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
+
+The older examples below identify specific artifacts. They do not contain this checkout's cgroup changes. The offline CLI archive excludes Docker and project images. Follow [offline verification](#offline-verification) for those.
+
 ### Published v0.6.0 installer
 
 The [published release](https://github.com/hobrian3/software-factory/releases/tag/v0.6.0)
@@ -325,8 +363,7 @@ uv tool install https://github.com/hobrian3/software-factory/releases/download/v
 
 ### v0.6.1 release targets
 
-These are the targets of the development workflow. Native verification is
-required before publication. The v0.6.0 release does not include a Linux archive.
+These are archive targets. Native verification is required before publication. The v0.6.0 release does not include a Linux archive.
 
 For a user-level installation, preinstall uv (tested with 0.13.3) and native
 CPython 3.12. No package index, existing cache or administrator access is needed.
@@ -411,7 +448,9 @@ attacker controlling both the archive and checksum file could replace both.
 | `factory` missing or wrong version | Run `uv tool list`, `command -v factory` and `uv tool dir --bin`. Add that bin directory to PATH and open a fresh shell. Check for an active virtual environment shadowing it. |
 | Package download blocked | Use your approved uv index and proxy settings for a standard install. Ask for a trusted mirror of the platform archive and SHA256SUMS if no index is reachable. An internal Python index and an update metadata endpoint serve different purposes. |
 | TLS validation fails | Check the machine clock, approved proxy, certificate chain and corporate CA installation for the failing client. Keep verification enabled. Transfer verified assets offline if access is prohibited. |
-| `environment_ready` is false | Run from the Git root with a committed HEAD. Run `docker info` and confirm local daemon permissions, Linux containers and cgroup v2. |
+| `environment_ready` is false | Confirm the Git root and committed HEAD. Run the [workstation checks](#workstation-checks). Start the approved daemon or ask IT for access to the correct Linux context. |
+| Unsupported engine or a limit reports `false` | Use Linux cgroup v1 or v2. Ask the runtime administrator to enable CPU quotas, memory and swap accounting and PID controls in the engine VM. Repeat the checks before retrying. |
+| Mount denied or source missing | Check that the daemon can read the host temporary directory. Use an approved shared location for `TMPDIR` and retry with a disposable project. |
 | Missing image or Python module | Check `docker image ls`. Prepare images from the Factory checkout or load approved archives. Install project libraries into the check image. Host installations cannot supply them. |
 | Missing or invalid profile | Run `factory onboard --repo .`. Review [project settings](#project-setup), commit them or supply a trusted profile with `--verification`. Resolve relative paths from the profile directory. |
 | Empty checks or unsupported capability | `checks = []` selects nothing. Choose a reviewed preset that discovers tests or configure `commands`, `data` or `browser` with matching settings. JavaScript discovery alone does not configure npm execution. |

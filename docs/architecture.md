@@ -79,6 +79,8 @@ Each repair must pass the original suite and every retained reproduction check b
 
 The design assumes one trusted local operator. It relies on the operator's Git configuration, factory installation, Docker daemon, images, and acceptance code. Treat repository contents, proposals, and candidate output as untrusted.
 
+Before resolving a verification image, Factory checks the Linux engine’s [reported resource limits](reference.md#readiness). The same Docker CPU, memory, swap and PID flags apply on cgroup v1 and v2.
+
 Candidate code runs in Docker with a read-only source mount, masked Git metadata, no host credentials or Docker socket, and no external network. Services and browser checks can communicate over isolated loopback. Docker shares the host kernel. Legacy local pytest acceptance runs on the host.
 
 ### Provider boundaries
