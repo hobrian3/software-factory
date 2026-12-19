@@ -2,14 +2,17 @@
 
 import json
 import re
+import subprocess
 from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 from tempfile import gettempdir
 from typing import Literal
 
-from .artifacts import connect, now
+from .artifacts import Run, connect, now
+from .replay import compatible, recorded_manifest
 from .verification.final_image import fingerprint
+from .workspace import revision as resolve_commit
 
 Observation = Literal[
     "permission-denied",
@@ -98,6 +101,7 @@ def outcomes(db, repo):
                         "deployment_digest",
                         "platform",
                         "exit_code",
+                        "observation",
                         "uid",
                     )
                     if field in r
@@ -192,7 +196,67 @@ def outcomes(db, repo):
         )
 
 
-def query(db, repo, key=None):
+def project_manifest(db, out, item):
+    run = Run.load(out, db, item["run_id"])
+    manifest = recorded_manifest(run)
+    attempt, index = map(int, item["id"].split("-")[1:])
+    check = manifest["original"]["project_checks"][index - 1]
+    if (
+        manifest["attempt"] != attempt
+        or manifest["repo"] != run.report["repo"]
+        or manifest["base_commit"] != item["revision"]
+        or manifest["artifacts"]["verification.toml"] != item["profile_sha256"]
+        or fingerprint(check["name"]) != item["check_sha256"]
+        or check["status"] != item["status"]
+        or not manifest["environment"].get("verifier_sha256")
+        or (
+            "runtime_images" in run.report
+            and not manifest.get("harness", {}).get("sha256")
+        )
+    ):
+        raise ValueError("Missing matching project check evidence")
+    inputs = manifest["artifacts"]
+    return manifest["environment"], (
+        manifest.get("harness"),
+        manifest["image_id"],
+        inputs["acceptance.py"],
+        inputs.get("cases.json"),
+        inputs.get("approved.png"),
+    )
+
+
+def validate(db, out, repo, original, check, fix):
+    if not check or check["finished"] <= original["finished"]:
+        raise ValueError("Select a later passing check for this repository")
+    if (
+        not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", fix)
+        or resolve_commit(repo, fix) != fix
+    ):
+        raise ValueError("Use the full fix commit ID")
+    if check["revision"] != fix or resolve_commit(repo, check["revision"]) != fix:
+        raise ValueError("Fix must match the confirming run's commit")
+    if original.get("check") not in ("project", "final-image"):
+        return "unverified"
+    if (
+        original["origin"] != check["origin"]
+        or original["check"] != check["check"]
+        or original["check_sha256"] != check["check_sha256"]
+        or not original["profile_sha256"]
+        or original["profile_sha256"] != check["profile_sha256"]
+    ):
+        raise ValueError("Require the original check and verification profile")
+    if original["origin"] == "image":
+        valid = original["verifier_sha256"] == check["verifier_sha256"]
+    else:
+        before, original_inputs = project_manifest(db, out, original)
+        after, confirming_inputs = project_manifest(db, out, check)
+        valid = compatible(before, after) and original_inputs == confirming_inputs
+    if not valid:
+        raise ValueError("Incompatible verification evidence")
+    return "verified"
+
+
+def query(db, out, repo, key=None):
     links = {
         row[0]: dict(
             fix_revision=row[1], regression_sha256=row[2], confirming_run=row[3]
@@ -205,7 +269,7 @@ def query(db, repo, key=None):
     confirmations = {}
     for item in outcomes(db, repo):
         if item["status"] == "passed":
-            confirmations[item["run_id"], item["check_sha256"]] = item
+            confirmations.setdefault((item["run_id"], item["check_sha256"]), item)
         elif key is None or item["id"] == key:
             results.append(item)
     for item in results:
@@ -214,8 +278,22 @@ def query(db, repo, key=None):
             check = confirmations.get(
                 (correction["confirming_run"], correction["regression_sha256"])
             )
-            if check:
-                correction.update(regression=check["check"], check_id=check["id"])
+            correction["verification"] = "unverified"
+            try:
+                correction["verification"] = validate(
+                    db, out, repo, item, check, correction["fix_revision"]
+                )
+            except (
+                ValueError,
+                OSError,
+                subprocess.SubprocessError,
+                KeyError,
+                IndexError,
+                TypeError,
+            ):
+                # Preserve historical associations even if their proof is no longer available.
+                continue
+            correction.update(regression=check["check"], check_id=check["id"])
     if key is not None:
         if not results:
             raise ValueError("Unknown finding for this repository")
@@ -223,27 +301,20 @@ def query(db, repo, key=None):
     return sorted(results, key=lambda r: r["finished"], reverse=True)
 
 
-def link(db, repo, key, fix, regression, confirm):
-    original = query(db, repo, key)
+def link(db, out, repo, key, fix, regression, confirm):
+    original = query(db, out, repo, key)
     digest = fingerprint(regression)
-    for item in outcomes(db, repo):
-        if (
-            item["run_id"] == confirm
+    check = next(
+        (
+            item
+            for item in outcomes(db, repo)
+            if item["run_id"] == confirm
             and item["status"] == "passed"
-            and item["revision"] == fix
             and item["check_sha256"] == digest
-            and item["finished"] > original["finished"]
-            and (
-                original["origin"] != "image"
-                or item["origin"] == "image"
-                and original["profile_sha256"] == item["profile_sha256"]
-            )
-        ):
-            break
-    else:
-        raise ValueError(
-            "Select a later passing run for this repository, revision and check with matching image policy"
-        )
+        ),
+        None,
+    )
+    validate(db, out, repo, original, check, fix)
     with db:
         row = (key, fix, digest, confirm)
         db.execute("INSERT OR IGNORE INTO finding_links_v1 VALUES(?,?,?,?)", row)
@@ -252,4 +323,4 @@ def link(db, repo, key, fix, regression, confirm):
             != row
         ):
             raise ValueError("Finding already linked to a different correction")
-    return query(db, repo, key)
+    return query(db, out, repo, key)

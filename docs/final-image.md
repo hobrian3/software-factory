@@ -1,6 +1,6 @@
 # Final images and local findings
 
-A passing development suite can miss a startup failure under the deployed UID. Use `verify-image` for a **standalone observation** of a prebuilt local image. Factory records HEAD as context. It cannot attest which revision or patch built that image. No image result satisfies candidate acceptance, changes a verdict or authorizes repair.
+A passing development suite can miss a startup failure under the deployed UID. Use `verify-image` for a **standalone observation** of a prebuilt local image. Factory requires HEAD to resolve to an existing commit and records it as context. It cannot attest which revision or patch built that image. No image result satisfies candidate acceptance, changes a verdict or authorizes repair.
 
 ## Run the synthetic example
 
@@ -29,7 +29,9 @@ Use the generated `check.toml` as a template. Set `platform` to the expected Lin
 
 Choose a trusted local probe image with Python 3 on PATH. Obtain its immutable `probe_id` with `docker image inspect --format '{{.Id}}' python:3.12-slim`. The service itself needs no probe tools. Set `port`, `path`, a 2xx `status`, a top-level JSON string `field` and expected string `value`. Use public synthetic values only. The probe polls HTTP on loopback for up to `timeout_seconds` (1–120), reads at most 64 KiB per response and requires another second of stable responses. No host port, external network, credentials, source mounts or Docker socket are supplied.
 
-The checker resolves a tag or digest locally on every invocation and starts the immutable ID. It records a repository digest when unambiguous, separately from the local ID and platform. Exit 0 means ready, 1 means rejected and 2 means blocked. Check local image availability, platform, probe dependencies, Docker resource controls and numeric UID visibility for blocked checks. Engine UID translation may prevent verification. Retain the CLI, both images, probe and private state for offline replay.
+The checker resolves a tag or digest locally on every invocation and starts the immutable ID. It records a repository digest when unambiguous, separately from the local ID and platform. Exit 0 means ready, 1 means rejected and 2 means blocked. Check local image availability, platform, probe dependencies, Docker resource controls and numeric UID visibility for blocked checks. Engine UID translation may prevent verification. A container runtime error identifying a missing or non-executable entrypoint rejects the image. An ambiguous launch error blocks the check. Retain the CLI, both images, probe and private state for offline replay.
+
+Replay reports `comparison` as `matched`, `different` or `insufficient_evidence`. For a service exit the verifier looks for a permission or missing-file diagnostic in the last 8 KiB of standard error. Only the observation category is stored. It describes application output and cannot establish root cause. When either exit lacks a distinct observation, equal exit codes and categories yield `insufficient_evidence` and `matches: false`. A different observation also returns `matches: false`. Replaying a rejection always exits 1 unless replay itself is blocked. Older reports remain inspectable. Incompatible verifier fingerprints block replay.
 
 ## Find the failure after restart
 
@@ -50,9 +52,9 @@ factory replay "$failure"
 factory replay "$passing"
 ```
 
-Doctor can report unrelated missing project prerequisites. Use the confirming run's full Git revision for `--fix`. The example tests both images at one HEAD. For a real correction, record a new check at the fix revision. The operator attests relevance. A link requires a later pass from the same repository and, for image findings, the same profile. It never rewrites the original. A matching rejection still exits 1. Missing inputs block replay. Image runs are separate from the worker queue.
+Doctor can report unrelated missing project prerequisites. Use the confirming run's full Git revision for `--fix`. The example tests both images at one HEAD. For a real correction, record a new check at the fix revision. A verified image link requires a later pass from the same repository with the same profile and verifier. It establishes the observed check result only. It never rewrites the original. A matching rejection still exits 1. Missing inputs block replay. Image runs are separate from the worker queue.
 
-Repository identity hashes the resolved checkout root. Moving the checkout changes that identity. Findings project existing failures, including failed attempts before a successful retry. For a normal confirmation, supply the exact passing project check name or `run` for the whole run. The index uses a hash of the check name. The correction shows the check type and ID. Project check IDs end in the one-based attempt and check numbers. Follow the run ID with `factory inspect` for private details.
+Repository identity hashes the resolved checkout root. Moving the checkout changes that identity. Findings project existing failures, including failed attempts before a successful retry. For a project failure, supply the original check name. Factory checks both replay manifests, the trusted profile and inputs, runtime identity and verifier compatibility. A different check or a whole-run pass cannot confirm it. Retain the manifests and their artifacts. The `correction.verification` field is `verified` for a supported match. Operator associations for external observations or failures without a specific check, including `run` for a whole run, are `unverified`. Existing links with missing or incompatible proof also display as `unverified`. The index uses a hash of the check name. The correction shows the check type and ID. Project check IDs end in the one-based attempt and check numbers. Follow the run ID with `factory inspect` for private details.
 
 For an external observation, set `evidence_hash` to an opaque 64-character lowercase SHA-256 reference. Choose a fixed summary from `factory note-finding --help`.
 

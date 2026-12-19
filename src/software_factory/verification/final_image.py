@@ -4,7 +4,10 @@ import hashlib
 import json
 import re
 import subprocess
+import time
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Thread
 from uuid import uuid4
 
 from pydantic import Field, field_validator
@@ -101,6 +104,67 @@ def state(name):
     )
 
 
+def observation(output):
+    # Only retain a fixed observation, never application text or a path.
+    denied = b"Permission denied" in output
+    missing = b"No such file or directory" in output
+    if denied != missing:
+        return "permission_denied" if denied else "missing_file"
+    return None
+
+
+def start_failure(current):
+    error = current.get("Error", "")
+    code = current["ExitCode"]
+    if current["Status"] == "created" and 'during container init: exec: "' in error:
+        if code == 126 and error.endswith(": permission denied"):
+            return dict(status="failed", category="entrypoint_denied", exit_code=code)
+        if code == 127 and error.endswith(
+            (": no such file or directory", "executable file not found in $PATH")
+        ):
+            return dict(status="failed", category="entrypoint_missing", exit_code=code)
+    return dict(status="blocked", category="launch_unavailable")
+
+
+@contextmanager
+def started(container):
+    # Attach before startup so even immediate exits are observable with logging disabled.
+    tail = bytearray()
+    proc = subprocess.Popen(
+        ["docker", "start", "--attach", container],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+
+    def drain():
+        while chunk := proc.stderr.read(8192):
+            tail.extend(chunk)
+            del tail[:-8192]
+
+    reader = Thread(target=drain, daemon=True)
+    reader.start()
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            current = state(container)
+            if current["Status"] != "created":
+                break
+            if proc.poll() is not None:
+                current = state(container)
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Image start timed out")
+            time.sleep(0.05)
+        yield current, reader, tail
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        reader.join(timeout=5)
+        proc.stderr.close()
+
+
 def launch(identity, spec):
     name = "factory-" + uuid4().hex
     args = options(name, spec)
@@ -108,7 +172,8 @@ def launch(identity, spec):
         args.append(
             f"--tmpfs={path}:rw,noexec,nosuid,nodev,size=32m,mode=0700,uid={spec.uid}"
         )
-    args.extend(["--detach", identity])
+    args[1] = "create"
+    args.append(identity)
     with owned_container(args, name):
         container = docker(*args[1:]).decode()
         if (
@@ -116,43 +181,59 @@ def launch(identity, spec):
             != identity
         ):
             return dict(status="blocked", category="image_mismatch")
-        probe = "factory-" + uuid4().hex
-        command = [
-            *options(probe, spec, "container:" + name),
-            "--user=65534:65534",
-            "--entrypoint=python",
-            spec.probe_id,
-            "-I",
-            "-c",
-            PROBE.read_text(),
-            spec.model_dump_json(),
-        ]
-        with owned_container(command, probe):
-            try:
-                result = docker(*command[1:], timeout=spec.timeout_seconds + 8)
-            except subprocess.SubprocessError:
-                result = b""
-        current = state(name)
-        if not current["Running"]:
-            return dict(
+        with started(container) as (current, reader, tail):
+            if current["Running"]:
+                result = probe_service(name, spec)
+                current = state(container)
+                if current["Running"]:
+                    return readiness(name, spec, result)
+            if current["Status"] != "exited":
+                return start_failure(current)
+            reader.join(timeout=2)
+            failure = dict(
                 status="failed", category="service_exit", exit_code=current["ExitCode"]
             )
-        if result not in (
-            b"ready",
-            b"startup_timeout",
-            b"readiness_mismatch",
-            b"unstable",
-        ):
-            return dict(status="blocked", category="probe_unavailable")
-        users = docker("top", name, "-eo", "pid,euid").splitlines()[1:]
-        if not users or any(uid.split()[-1] != str(spec.uid).encode() for uid in users):
-            return dict(status="blocked", category="unverified_user")
-        category = result.decode()
-        return dict(
-            status="passed" if category == "ready" else "failed",
-            category=category,
-            uid=spec.uid,
-        )
+            if not reader.is_alive() and (detail := observation(tail)):
+                failure["observation"] = detail
+            return failure
+
+
+def probe_service(name, spec):
+    probe = "factory-" + uuid4().hex
+    command = [
+        *options(probe, spec, "container:" + name),
+        "--user=65534:65534",
+        "--entrypoint=python",
+        spec.probe_id,
+        "-I",
+        "-c",
+        PROBE.read_text(),
+        spec.model_dump_json(),
+    ]
+    with owned_container(command, probe):
+        try:
+            return docker(*command[1:], timeout=spec.timeout_seconds + 8)
+        except subprocess.SubprocessError:
+            return b""
+
+
+def readiness(name, spec, result):
+    if result not in (
+        b"ready",
+        b"startup_timeout",
+        b"readiness_mismatch",
+        b"unstable",
+    ):
+        return dict(status="blocked", category="probe_unavailable")
+    users = docker("top", name, "-eo", "pid,euid").splitlines()[1:]
+    if not users or any(uid.split()[-1] != str(spec.uid).encode() for uid in users):
+        return dict(status="blocked", category="unverified_user")
+    category = result.decode()
+    return dict(
+        status="passed" if category == "ready" else "failed",
+        category=category,
+        uid=spec.uid,
+    )
 
 
 def check(ref, spec):
@@ -276,10 +357,17 @@ def replay(db, key):
         current.get(k) == original.get(k)
         for k in ("image_id", "platform", "status", "category", "exit_code", "uid")
     )
+    comparison = "matched" if matches else "different"
+    if matches and current["category"] == "service_exit":
+        if not original.get("observation") or not current.get("observation"):
+            comparison = "insufficient_evidence"
+        elif original["observation"] != current["observation"]:
+            comparison = "different"
     return dict(
         run_id=key,
         execution_type="replay",
         candidate_eligible=False,
-        matches=matches,
+        matches=comparison == "matched",
+        comparison=comparison,
         replayed=current,
     )

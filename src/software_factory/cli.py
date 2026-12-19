@@ -41,7 +41,7 @@ from .models import Task
 from .replay import bundle, reverify
 from .skills import skills
 from .verification import final_image
-from .workspace import git, safe_file
+from .workspace import git, revision, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
@@ -156,15 +156,6 @@ def reviewer_name(name):
     if name not in LIVE_REVIEWERS:
         raise ValueError("Choose --review-agent from " + ", ".join(LIVE_REVIEWERS))
     return name
-
-
-def revision(repo: Path) -> str:
-    if (
-        Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
-        != repo
-    ):
-        raise ValueError("Expected Git repository root")
-    return git(repo, "rev-parse", "HEAD").decode().strip()
 
 
 ReviewRepair = Annotated[
@@ -338,7 +329,9 @@ def list_findings(
 ):
     """List repository failures or inspect one local finding."""
     with operation("Findings"), findings.database(out, repo) as db:
-        typer.echo(json.dumps(findings.query(db, repo.resolve(), finding_id), indent=2))
+        typer.echo(
+            json.dumps(findings.query(db, out, repo.resolve(), finding_id), indent=2)
+        )
 
 
 @app.command()
@@ -363,9 +356,11 @@ def link_finding(
     repo: Path = Path("."),
     out: Output = DEFAULT,
 ):
-    """Associate a later passing check without altering either result."""
+    """Link a later pass of the failed check at a full fix commit. Other observations remain unverified."""
     with operation("Link"), findings.database(out, repo) as db:
-        result = findings.link(db, repo.resolve(), finding_id, fix, regression, confirm)
+        result = findings.link(
+            db, out, repo.resolve(), finding_id, fix, regression, confirm
+        )
         typer.echo(json.dumps(result, indent=2))
 
 
@@ -677,7 +672,7 @@ def replay(
     repo: Path | None = None,
     sha256: str | None = None,
 ):
-    """Reverify a run or a bundle without invoking any coding agent."""
+    """Reverify without a coding agent. Image replay reports observed failure evidence separately from the verdict."""
     if bool(run_id) == bool(archive) or (not archive and (repo or sha256)):
         raise typer.BadParameter(
             "Choose RUN_ID or --bundle PATH [--repo PATH] [--sha256 DIGEST]"

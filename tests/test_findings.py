@@ -4,6 +4,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+
 from software_factory import findings
 from software_factory.workspace import git
 
@@ -74,10 +76,30 @@ def test_upgrade_and_retrieval(factory, repo, tmp_path):
         "--confirm",
     ]
     factory(*link, key, code=2)
-    assert factory(*link, passed) == factory(*link, passed)
+    factory(*link, passed, code=2)
+    with closing(sqlite3.connect(state / "tasks.sqlite3")) as db, db:
+        assert not db.execute("SELECT * FROM finding_links_v1").fetchall()
+        db.execute(
+            "INSERT INTO finding_links_v1 VALUES(?,?,?,?)",
+            (item["id"], revision, findings.fingerprint("run"), passed),
+        )
     linked = json.loads(factory("findings", item["id"], *args))
+    assert linked["correction"]["verification"] == "unverified"
     assert linked.pop("correction")["confirming_run"] == passed and linked == item
     assert json.loads(factory("inspect", key)) == report
+    # Whole-run associations for observations are operator assertions only.
+    note = factory(
+        "note-finding", "check-failure", *args, "--evidence", "b" * 64
+    ).strip()
+    with closing(sqlite3.connect(state / "tasks.sqlite3")) as db, db:
+        db.execute(
+            "UPDATE finding_notes_v1 SET created=?", ("2025-01-01T00:00:00+00:00",)
+        )
+    link[1] = note
+    assert (
+        json.loads(factory(*link, passed))["correction"]["verification"] == "unverified"
+    )
+    assert factory(*link, passed) == factory("findings", note, *args)
 
 
 def test_observation_and_home(factory, repo, tmp_path):
@@ -118,6 +140,8 @@ value="ok"
     profile.write_text(policy)
 
     def check(ref, spec):
+        if ref == "blocked":
+            return dict(status="blocked", category="probe_unavailable")
         return dict(
             status="failed" if ref == "bad" else "passed",
             category="service_exit" if ref == "bad" else "ready",
@@ -155,12 +179,17 @@ value="ok"
     ]
     factory(*args, unrelated["run_id"], code=2)
     profile.write_text(policy)
+    factory(*args, run("blocked", 2)["run_id"], code=2)
+    with monkeypatch.context() as patch:
+        patch.setattr(final_image, "verifier", lambda: "f" * 64)
+        factory(*args, run("other", 0)["run_id"], code=2)
     good = run("good", 0)
     linked = json.loads(factory(*args, good["run_id"]))
     assert (
         linked["status"] == "failed"
         and linked["correction"]["confirming_run"] == good["run_id"]
     )
+    assert linked["correction"]["verification"] == "verified"
     assert linked["correction"]["regression"] == "final-image"
     assert linked["correction"]["check_id"] == good["run_id"]
     assert json.loads(factory("inspect", bad["run_id"])) == bad
@@ -172,3 +201,105 @@ value="ok"
     with closing(sqlite3.connect(database)) as db, db:
         db.execute("UPDATE image_checks_v1 SET policy='{}'")
     assert "incompatible" in factory("replay", bad["run_id"], code=2)
+
+
+def test_commit_evidence(factory, repo, tmp_path):
+    head = git(repo, "rev-parse", "HEAD").decode().strip()
+    note = ["note-finding", "check-failure", "--repo", repo, "--evidence", "a" * 64]
+    attached = factory(*note)
+    git(repo, "checkout", "--detach", head)
+    assert factory(*note) == attached
+    for ref in (
+        "ref: refs/heads/unborn",
+        "d" * 40,
+        git(repo, "rev-parse", "HEAD^{tree}").decode().strip(),
+    ):
+        (repo / ".git/HEAD").write_text(ref + "\n")
+        assert "existing Git commit" in factory(*note, code=2)
+        assert "existing Git commit" in factory(
+            "verify-image",
+            "example",
+            "--repo",
+            repo,
+            "--verification",
+            tmp_path / "unused",
+            code=2,
+        )
+    assert len(json.loads(factory("findings", "--repo", repo))) == 1
+
+
+@pytest.mark.docker
+def test_project_confirmation(factory, repo, tmp_path, monkeypatch):
+    from software_factory import replay
+
+    profile = tmp_path / "profile.toml"
+    policy = """version=1
+[harness]
+capabilities=["commands"]
+[[harness.commands]]
+name="regression"
+image="python:3.12-slim"
+command=["python","-I","-c","import pathlib; assert pathlib.Path('fixed').is_file()"]
+"""
+
+    def record(text=policy, code=0):
+        profile.write_text(text)
+        return json.loads(
+            factory(
+                "verify", "--json", "--verification", profile, "--repo", repo, code=code
+            )
+        )
+
+    failed = record(code=1)
+    key = failed["run_id"] + "-1-1"
+
+    def link(run, name="regression", code=2, fix=None):
+        return factory(
+            "link-finding",
+            key,
+            "--repo",
+            repo,
+            "--fix",
+            fix or run["base_commit"],
+            "--confirm",
+            run["run_id"],
+            "--regression",
+            name,
+            code=code,
+        )
+
+    link(record(code=1))
+    (repo / "fixed").touch()
+    git(repo, "add", "fixed")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "correction",
+    )
+    link(record(policy.replace("regression", "another")), "another")
+    link(record(policy.replace("assert pathlib.Path('fixed').is_file()", "pass")))
+    with monkeypatch.context() as patch:
+        environment = replay.environment()
+        patch.setattr(
+            replay, "environment", lambda: dict(environment, verifier_sha256="f" * 64)
+        )
+        link(record())
+    good = record()
+    link(good, fix=failed["base_commit"])
+    link(good, fix="d" * 40)
+    link(good, fix=git(repo, "rev-parse", "HEAD^{tree}").decode().strip())
+    assert "correction" not in json.loads(factory("findings", key, "--repo", repo))
+    linked = link(good, code=0)
+    assert linked == link(good, code=0)
+    assert json.loads(linked)["correction"]["verification"] == "verified"
+    assert "already linked" in link(record())
+    assert factory("findings", key, "--repo", repo) == linked
+    (tmp_path / "state" / good["run_id"] / "manifest.json").unlink()
+    previous = json.loads(factory("findings", key, "--repo", repo))
+    assert previous["status"] == "failed"
+    assert previous["correction"]["verification"] == "unverified"
