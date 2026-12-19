@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import typer
 
-from . import dependencies, distribution, updates
+from . import dependencies, distribution, findings, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Run, connect, now, write
@@ -328,6 +328,45 @@ def status(
         typer.echo("RUN ID                            STATUS    TASK")
         for key, state, task, _ in rows:
             typer.echo(f"{key}  {state:9} {task}")
+
+
+@app.command("findings")
+def list_findings(
+    finding_id: Annotated[str | None, typer.Argument()] = None,
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """List repository failures or inspect one local finding."""
+    with operation("Findings"), findings.database(out, repo) as db:
+        typer.echo(json.dumps(findings.query(db, repo.resolve(), finding_id), indent=2))
+
+
+@app.command()
+def note_finding(
+    observation: findings.Observation,
+    evidence: Annotated[str, typer.Option()],
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """Record an external observation with an opaque evidence hash."""
+    repo = repo.resolve()
+    with operation("Observation"), findings.database(out, repo) as db:
+        typer.echo(findings.note(db, repo, revision(repo), observation, evidence))
+
+
+@app.command()
+def link_finding(
+    finding_id: str,
+    fix: Annotated[str, typer.Option()],
+    regression: Annotated[str, typer.Option()],
+    confirm: Annotated[str, typer.Option()],
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """Associate a later passing check without altering either result."""
+    with operation("Link"), findings.database(out, repo) as db:
+        result = findings.link(db, repo.resolve(), finding_id, fix, regression, confirm)
+        typer.echo(json.dumps(result, indent=2))
 
 
 @app.command()
@@ -889,6 +928,8 @@ def prepare(
 
 @app.command()
 def doctor(
+    ctx: typer.Context,
+    out: Output = DEFAULT,
     repo: Path = Path("."),
     verification: Path | None = None,
     operator: Path | None = None,
@@ -904,6 +945,7 @@ def doctor(
     repo = repo.resolve()
     issues = []
     data = dict(
+        storage=findings.storage(out, ctx.get_parameter_source("out").name.lower()),
         head=None,
         docker="unavailable",
         configuration="unchecked",

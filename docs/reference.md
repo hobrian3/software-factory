@@ -25,8 +25,8 @@ Expect a Python path, a reachable local server, `os=linux`, `cgroup=1` or `cgrou
 | --- | --- |
 | CLI host | Python 3.12+ for a standard install, POSIX file locking and process signals, Git and a committed target for project commands. Installation supplies Typer 0.16+, Pydantic 2.10+ and pytest 8+. The checkout walkthrough and offline installer use uv. Git needs a commit identity to create the sample. |
 | Verification host | Docker CLI on PATH, access to a local Linux Docker daemon and writable temporary space. Keep private run state outside the repository. The daemon must be able to bind-mount the temporary checkout read-only. |
-| Check image | Cache each profile image for the engine architecture. Include the runtime, tools and project dependencies. Checks run as UID 65534 with read-only source, writable temporary storage and no external network. Host packages are unavailable. |
-| Optional features | [Live agents](#live-agents) need the selected CLI and authentication. [Browser checks](#browser-checks) need the browser image. [Managed preparation](managed-dependencies.md) needs BuildKit and the selected base images. Ordinary verification needs no model account or host Node installation. |
+| Check image | Cache each profile image for the engine architecture. Include the runtime, tools and project dependencies. Source checks run as UID 65534 with read-only source, writable temporary storage and no external network. Host packages are unavailable. |
+| Optional features | [Live agents](#live-agents) need the selected CLI and authentication. [Browser checks](#browser-checks) need the browser image. [Managed preparation](managed-dependencies.md) needs BuildKit and the selected base images. [Final-image checks](final-image.md) use the deployed numeric UID and a separate trusted probe. Ordinary verification needs no model account or host Node installation. |
 
 ### Tested scope
 
@@ -214,7 +214,7 @@ factory run --demo --repo examples/events/.demo --task examples/events/task.toml
 factory status --out "$state"
 ```
 
-Use the printed ID with `factory inspect RUN_ID --out "$state"` and `factory replay RUN_ID --out "$state"`. Keep that directory private and available.
+This example uses temporary state. For [durable findings and correction links](final-image.md#find-the-failure-after-restart), keep a persistent home. Use the printed ID with `factory inspect RUN_ID --out "$state"` and `factory replay RUN_ID --out "$state"`. Keep that directory private and available.
 
 | Command | Effect |
 | --- | --- |

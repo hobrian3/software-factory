@@ -30,3 +30,34 @@ Use the generated `check.toml` as a template. Set `platform` to the expected Lin
 Choose a trusted local probe image with Python 3 on PATH. Obtain its immutable `probe_id` with `docker image inspect --format '{{.Id}}' python:3.12-slim`. The service itself needs no probe tools. Set `port`, `path`, a 2xx `status`, a top-level JSON string `field` and expected string `value`. Use public synthetic values only. The probe polls HTTP on loopback for up to `timeout_seconds` (1–120), reads at most 64 KiB per response and requires another second of stable responses. No host port, external network, credentials, source mounts or Docker socket are supplied.
 
 The checker resolves a tag or digest locally on every invocation and starts the immutable ID. It records a repository digest when unambiguous, separately from the local ID and platform. Exit 0 means ready, 1 means rejected and 2 means blocked. Check local image availability, platform, probe dependencies, Docker resource controls and numeric UID visibility for blocked checks. Engine UID translation may prevent verification. Retain the CLI, both images, probe and private state for offline replay.
+
+## Find the failure after restart
+
+The normal home persists at `$XDG_STATE_HOME/software-factory` or `~/.local/state/software-factory`. An explicit `--out` takes precedence over `FACTORY_HOME`, which overrides that default. Use the same home for the CLI and worker. Tests and some demos intentionally choose temporary homes. Doctor reports the source and warns about likely temporary storage without printing the path. It cannot guarantee disk retention.
+
+In a fresh shell, select the example home again. Set `failure` and `passing` to the two printed `img-` run IDs. The image finding ID is the failed run ID.
+
+```sh
+export FACTORY_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/factory-image-example"
+export FACTORY_OFFLINE=1
+repo="$FACTORY_HOME/fixture/repo"
+factory doctor --repo "$repo"
+factory findings --repo "$repo"
+factory findings "$failure" --repo "$repo"
+factory inspect "$passing"
+factory link-finding "$failure" --repo "$repo" --fix "$(git -C "$repo" rev-parse HEAD)" --regression final-image --confirm "$passing"
+factory replay "$failure"
+factory replay "$passing"
+```
+
+Doctor can report unrelated missing project prerequisites. Use the confirming run's full Git revision for `--fix`. The example tests both images at one HEAD. For a real correction, record a new check at the fix revision. The operator attests relevance. A link requires a later pass from the same repository and, for image findings, the same profile. It never rewrites the original. A matching rejection still exits 1. Missing inputs block replay. Image runs are separate from the worker queue.
+
+Repository identity hashes the resolved checkout root. Moving the checkout changes that identity. Findings project existing failures, including failed attempts before a successful retry. For a normal confirmation, supply the exact passing project check name or `run` for the whole run. The index uses a hash of the check name. The correction shows the check type and ID. Project check IDs end in the one-based attempt and check numbers. Follow the run ID with `factory inspect` for private details.
+
+For an external observation, set `evidence_hash` to an opaque 64-character lowercase SHA-256 reference. Choose a fixed summary from `factory note-finding --help`.
+
+```sh
+factory note-finding permission-denied --repo "$repo" --evidence "$evidence_hash"
+```
+
+External observations are unconfirmed. Repeating the same note at the same revision or repeating a link is idempotent. Use synthetic profile values only. Never supply secrets, internal URLs, transcripts or customer data. Keep the SQLite database private. Factory does not search other homes, migrate pilot data, export annotations or use them for policy or repair.
