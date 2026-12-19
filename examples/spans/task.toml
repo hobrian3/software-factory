@@ -1,0 +1,6 @@
+id = "span-export"
+title = "Preserve spans and parent links"
+description = "Implement the committed export specification for a JSON array on stdin. Write a JSON array to stdout."
+allowed_paths = ["exporter.py"]
+context = ["specs/span-export/spec.md"]
+acceptance_criteria = ["Preserve distinct spans in input order", "Keep parent links"]

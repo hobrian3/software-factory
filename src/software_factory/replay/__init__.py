@@ -72,6 +72,9 @@ def record(run: Run, root: Path, result: dict):
         "original": outcome_fields(result),
         "attempt": result["number"],
     }
+    if "requirements" in r:
+        manifest["requirements"] = r["requirements"]
+        manifest["artifacts"]["baseline.json"] = r["baseline_sha256"]
     if "runtime_images" in r:
         manifest["harness"] = dict(
             capability=r.get("capability"),
@@ -131,6 +134,7 @@ def compatible(previous, current):
         ("0.5.0", "0.6.1"),
         ("0.6.0.dev0", "0.6.1"),
         ("0.6.0", "0.6.1"),
+        ("0.6.1", "0.7.0"),
         ("0.5.0.dev0", "0.6.0.dev0"),
         ("0.4.0.dev0", "0.6.0.dev0"),
         ("0.4.0.dev0", "0.5.0"),
@@ -203,6 +207,15 @@ def reverify(run: Run):
     manifest = recorded_manifest(run)
     result = verify_snapshot(run, manifest, run, manifest)
     report = comparison(manifest, run.report["manifest_sha256"], result)
+    if mapping := manifest.get("requirements"):
+        from ..harness.requirements import coverage
+
+        report["coverage"] = coverage(
+            mapping,
+            manifest["baseline"],
+            {**result, "patch_sha256": manifest["artifacts"]["change.patch"]},
+            "#/replayed",
+        )
     for probe in run.report.get("review_probes", []):
         if probe["attempt"] != manifest["attempt"]:
             continue

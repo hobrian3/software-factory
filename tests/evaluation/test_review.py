@@ -1368,3 +1368,67 @@ if sys.argv[2] == 'timeout':
     final = json.loads(factory("inspect", key))
     assert calls == [1, 2] and final["repair_budget"] == r["repair_budget"]
     assert final["agent_calls"] == r["agent_calls"] and final["repair_dispatch"] == 2
+
+
+@pytest.mark.docker
+def test_authorized_repair_rechecks_requirements(
+    factory, inputs, tmp_path, repo, example
+):
+    (repo / "spec.md").write_text(
+        "## R1 — Validate and deduplicate\n## R2 — Preserve empty input\n"
+    )
+    git(repo, "add", "spec.md")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-m",
+        "spec",
+    )
+    source = proof(factory, inputs, tmp_path, example)
+    task = tmp_path / "task.toml"
+    task.write_text((example / "task.toml").read_text() + '\ncontext = ["spec.md"]\n')
+    args, reviews = inputs
+    args[args.index("--task") + 1] = task
+    (tmp_path / "verification.toml").write_text(
+        (example / "data.toml")
+        .read_text()
+        .split("[[harness.commands]]")[0]
+        .replace('["data", "commands"]', '["data"]')
+    )
+    control, defect = json.loads((example / "cases.json").read_text())
+    (tmp_path / "cases.json").write_text(
+        json.dumps([dict(defect, check_id="valid"), dict(control, check_id="empty")])
+    )
+    mapping = tmp_path / "requirements.toml"
+    mapping.write_text("""version = 1
+spec = "spec.md"
+[[requirements]]
+id = "R1"
+check_id = "valid"
+baseline = "expected_failure"
+[[requirements]]
+id = "R2"
+check_id = "empty"
+baseline = "must_pass"
+""")
+    save(reviews, 1, finding())
+    save(reviews, 2, PASS)
+    r = submit(
+        factory,
+        inputs,
+        "--requirements",
+        mapping,
+        "--review-repair",
+        binding(finding(), source),
+    )
+    assert r["status"] == "passed" and r["repair_budget"]["used"] == 1
+    assert [a["project_checks"][0]["checks"]["cases"] for a in r["attempts"]] == [
+        {"valid": "passed", "empty": "passed"}
+    ] * 2
+    replay = json.loads(factory("replay", r["run_id"]))
+    assert replay["matches"] and replay["coverage"]["passed"] == 2
+    assert replay["review_checks"][0]["status"] == "passed"

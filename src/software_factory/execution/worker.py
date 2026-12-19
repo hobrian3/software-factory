@@ -50,6 +50,13 @@ def execute(run: Run):
                 run.path / "verification.toml", r["verification_sha256"]
             ).read_bytes()
         )
+        if r.get("resumes") and "requirements" in r:
+            digests = {
+                **r["extra_inputs"],
+                "verification.toml": r["verification_sha256"],
+            }
+            for name, path in r["approval_sources"].items():
+                checked(Path(path), digests[name])
         pin(run, spec)
         tests = checked(run.path / "acceptance.py", r["tests_sha256"])
         if r["agent"] in LIVE_AGENTS:

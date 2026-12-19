@@ -258,7 +258,7 @@ def scenario_tests(source):
     return [test.name for test in tests]
 
 
-def inputs(profile, spec, repo, *, development=False):
+def inputs(profile, spec, repo, *, development=False, named=False):
     paths = {"acceptance.py": spec.tests} if isinstance(spec, Verification) else {}
     if isinstance(spec, Harness):
         if spec.browser:
@@ -287,16 +287,14 @@ def inputs(profile, spec, repo, *, development=False):
         scenario_tests(files["acceptance.py"])
     if "cases.json" in files:
         cases = json.loads(files["cases.json"])
+        fields = {"input", "expected", "check_id"} if named else {"input", "expected"}
         if (
             not isinstance(cases, list)
             or not 1 <= len(cases) <= 32
-            or not all(
-                isinstance(case, dict) and set(case) == {"input", "expected"}
-                for case in cases
-            )
+            or not all(isinstance(case, dict) and set(case) == fields for case in cases)
         ):
             raise ValueError(
-                "Expected 1–32 golden cases with input and expected fields"
+                "Expected 1–32 golden cases with fields: " + ", ".join(sorted(fields))
             )
     return files
 

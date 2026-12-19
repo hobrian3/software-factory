@@ -9,6 +9,7 @@ from ..agents import Agent
 from ..agents.base import ProviderUnavailable
 from ..artifacts import Run, write
 from ..harness.config import Harness
+from ..harness.requirements import coverage, outcomes, reproduced
 from ..models import Request, Task, Verification
 from ..test_quality import flags, test_path
 from ..verification import image_id
@@ -100,6 +101,14 @@ def deliver(
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "source"
         base = workspace.snapshot(repo, root, report.get("base_commit"))
+        mapping = report.get("requirements")
+        if mapping:
+            checked(
+                workspace.safe_file(root, mapping["spec"]),
+                report["extra_inputs"]["spec.md"],
+            )
+            if "baseline_sha256" in report:
+                checked(run.path / "baseline.json", report["baseline_sha256"])
         report.update(
             repo=str(repo),
             task_kind=task.kind,
@@ -109,7 +118,9 @@ def deliver(
             verification_timeout_seconds=spec.timeout_seconds,
         )
         run.save()
-        if task.kind == "functional" and "baseline" not in report:
+        if task.kind == "functional" and (
+            "baseline" not in report or (mapping and "baseline_sha256" not in report)
+        ):
             workspace.prepare_source(root)
             run.event("checking_baseline")
             if isinstance(spec, Harness):
@@ -119,7 +130,7 @@ def deliver(
                     for c in baseline["project_checks"]
                     if c["name"] in ("browser", "data")
                 ]
-                if any(c["exit_code"] == 124 for c in acceptance):
+                if not mapping and any(c["exit_code"] == 124 for c in acceptance):
                     raise RuntimeError(
                         "Check baseline runtime dependencies and timeout limits"
                     )
@@ -135,11 +146,23 @@ def deliver(
             if baseline["status"] == "timeout":
                 raise RuntimeError("Baseline verification timed out")
             report["baseline"] = {k: v for k, v in baseline.items() if k != "output"}
+            if mapping:
+                if any(
+                    c["exit_code"] == 124 and c["required"]
+                    for c in baseline["project_checks"]
+                ):
+                    raise RuntimeError("Required baseline check timed out")
+                already_passes = not reproduced(mapping, baseline)
+                report["baseline_sha256"] = hashlib.sha256(
+                    (run.path / "baseline.json").read_bytes()
+                ).hexdigest()
             if already_passes:
                 run.finish(
                     "failed",
                     failure_class="terminal",
-                    error="Acceptance checks already pass on the base commit. Submit a task with a check that demonstrates the missing behavior.",
+                    error="Baseline must reproduce the mapped failures and pass all controls and mandatory checks."
+                    if mapping
+                    else "Acceptance checks already pass on the base commit. Submit a task with a check that demonstrates the missing behavior.",
                 )
                 return
             run.save()
@@ -289,9 +312,25 @@ def deliver(
                             checkout, {**report, "file_mode": 0o644}
                         )
                         run.event("verifying", attempt=number)
+                        if mapping:
+                            checked(
+                                workspace.safe_file(verified, mapping["spec"]),
+                                report["extra_inputs"]["spec.md"],
+                            )
+                            for name, expected in report["extra_inputs"].items():
+                                checked(run.path / name, expected)
                         result = harness.verify_candidate(
                             verified, spec, tests, folder, image
                         )
+                    if (
+                        mapping
+                        and result["status"] == "passed"
+                        and any(
+                            outcomes(result).get(row["check_id"]) != "passed"
+                            for row in mapping["requirements"]
+                        )
+                    ):
+                        raise RuntimeError("Missing passing requirement evidence")
                     if result["status"] == "failed":
                         failed.add(digest)
                 if "candidate_sha256" in report and report.get("repair_policy"):
@@ -316,6 +355,13 @@ def deliver(
                     if result["status"] != "repeated"
                     else "terminal",
                     feedback=feedback,
+                )
+            if mapping:
+                result["coverage"] = coverage(
+                    mapping,
+                    report["baseline"],
+                    result,
+                    f"attempts/{number:03d}/verification.json#",
                 )
             write(folder / "verification.json", {**result, "output": feedback})
             if "patch_sha256" in result and "exit_code" in result:

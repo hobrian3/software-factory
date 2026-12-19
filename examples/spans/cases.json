@@ -1,0 +1,44 @@
+[
+  {
+    "check_id": "distinct-spans",
+    "input": [
+      {
+        "trace_id": "t1",
+        "span_id": "z"
+      },
+      {
+        "trace_id": "t1",
+        "span_id": "a",
+        "parent_id": "z"
+      }
+    ],
+    "expected": [
+      {
+        "trace_id": "t1",
+        "span_id": "z"
+      },
+      {
+        "trace_id": "t1",
+        "span_id": "a",
+        "parent_id": "z"
+      }
+    ]
+  },
+  {
+    "check_id": "parent-link",
+    "input": [
+      {
+        "trace_id": "t2",
+        "span_id": "c",
+        "parent_id": "p"
+      }
+    ],
+    "expected": [
+      {
+        "trace_id": "t2",
+        "span_id": "c",
+        "parent_id": "p"
+      }
+    ]
+  }
+]

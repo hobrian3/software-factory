@@ -1,0 +1,57 @@
+# Verify a two-requirement feature
+
+Run this local exercise from a reviewed v0.7 checkout on Linux with Git, uv, Python 3.12 and Docker using cgroup v2. It needs no provider account, telemetry service or OpenTelemetry SDK. A Python program reads synthetic records on stdin and writes JSON. The operator keeps the [mapping](requirements.toml), [profile](verification.toml), [cases](cases.json) and scripted proposals outside the target.
+
+## Install and create a disposable repository
+
+Use the same shell throughout. The following installs a wheel into a temporary environment. Each setup invocation creates a new Git repository containing only the exporter and the [committed spec](repo/specs/span-export/spec.md).
+
+```sh
+lab="$(mktemp -d)"
+uv build --wheel --out-dir "$lab"
+uv venv --python 3.12 "$lab/venv"
+uv pip install --python "$lab/venv/bin/python" "$lab"/software_factory-*.whl
+export PATH="$lab/venv/bin:$PATH"
+export FACTORY_HOME="$lab/history"
+docker pull python:3.12-slim
+example="$PWD/examples/spans"
+target="$(sh "$example/setup.sh")"
+git -C "$target" log -1 --oneline
+```
+
+## Reject a partial fix
+
+The baseline keeps one record per trace, so R1 fails. R1 expects parent `z` followed by child `a` with its link to `z` intact. Sorting by span ID reverses this pair. The independent R2 control uses another trace and passes on the baseline. The first fixture keeps both spans but drops references to parents outside the input. Expect exit 1 and one of two requirements passing.
+
+```sh
+factory run --demo --repo "$target" --task "$example/task.toml" \
+  --requirements "$example/requirements.toml" --max-retries 0
+```
+
+## Allow one retry and replay
+
+This starts a separate run on the same commit. The first attempt still fails. The second preserves both records and the parent reference. The following ID lookup assumes the fresh, private state above with no other submissions.
+
+```sh
+factory run --demo --repo "$target" --task "$example/task.toml" \
+  --requirements "$example/requirements.toml" --max-retries 1
+factory status
+run_id="$(factory status --json | python -c 'import json,sys; print(json.load(sys.stdin)[0]["run_id"])')"
+factory inspect "$run_id"
+factory diff "$run_id"
+factory replay "$run_id"
+git -C "$target" status --short
+```
+
+| Stage | R1 distinct-spans | R2 parent-link |
+| --- | --- | --- |
+| Committed baseline | failed | passed |
+| First candidate | passed | failed |
+| Second candidate | passed | passed |
+| Model-free replay | passed | passed |
+
+Inspect the per-attempt coverage and compare the final patch digest with replay. Expect `"matches": true` and a clean target. Keep the target, state, exact installed build and images for later replay. See the [mapping contract](../../docs/reference.md#requirement-mapping).
+
+## Future pipeline trial
+
+This example exercises only the synthetic transformer. On the pipeline machine, install the reviewed package there, use a local target checkout and prepare local, independently reviewed cases and images. Start a new run with its own approved inputs. No connection to that machine is part of this demonstration.

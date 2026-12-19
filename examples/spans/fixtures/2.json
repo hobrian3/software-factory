@@ -1,0 +1,9 @@
+{
+  "summary": "Retain fields",
+  "files": [
+    {
+      "path": "exporter.py",
+      "content": "import json\nimport sys\n\nrecords = json.load(sys.stdin)\nprint(json.dumps(records))\n"
+    }
+  ]
+}

@@ -20,6 +20,7 @@ from ..verification import container_command, owned_container
 from ..verification import remove_container as remove_container
 from ..verification import terminate_cleanly as terminate_cleanly
 from .config import scenario_tests
+from .requirements import unique_object
 
 DRIVER = Path(__file__).with_name("browser_worker.py")
 
@@ -33,6 +34,7 @@ def fingerprint():
                 Path(__file__),
                 DRIVER.with_name("config.py"),
                 DRIVER.with_name("local.py"),
+                DRIVER.with_name("requirements.py"),
             )
         )
     ).hexdigest()
@@ -357,6 +359,8 @@ def verify(root, spec, inputs, folder, *, hints=None):
                 data = spec.data
                 cases = json.loads((inputs / "cases.json").read_bytes())
                 passed = 0
+                named = "check_id" in cases[0]
+                outcomes = {c["check_id"]: "unverified" for c in cases} if named else {}
                 for case in cases:
                     remaining = data.timeout_seconds - (time.monotonic() - start)
                     if remaining <= 0:
@@ -371,18 +375,32 @@ def verify(root, spec, inputs, folder, *, hints=None):
                     if verification.docker_failed(code, raw):
                         raise RuntimeError("Docker failed during data check")
                     try:
-                        if code or json.dumps(
-                            json.loads(raw), sort_keys=True
-                        ) != json.dumps(case["expected"], sort_keys=True):
-                            break
+                        matches = not code and json.dumps(
+                            json.loads(
+                                raw, object_pairs_hook=unique_object if named else None
+                            ),
+                            sort_keys=True,
+                            allow_nan=not named,
+                        ) == json.dumps(case["expected"], sort_keys=True)
                     except ValueError:
+                        if not named:
+                            break
+                        continue
+                    if named and not code:
+                        outcomes[case["check_id"]] = "passed" if matches else "failed"
+                    if matches:
+                        passed += 1
+                    elif not named or code == 124:
                         break
-                    passed += 1
                 add(
                     "data",
                     code or int(passed != len(cases)),
                     start,
-                    checks={"passed": passed, "total": len(cases)},
+                    checks={
+                        "passed": passed,
+                        "total": len(cases),
+                        **({"cases": outcomes} if named else {}),
+                    },
                 )
         if service:
             check_service()
