@@ -21,7 +21,7 @@ git -C "$target" log -1 --oneline
 
 ## Reject a partial fix
 
-The baseline keeps one record per trace, so R1 fails. The R2 control uses another trace and passes. The first fixture retains both spans but drops their parent links. Expect exit 1 and one of two requirements passing.
+The baseline keeps one record per trace, so R1 fails. R1 expects parent `z` followed by child `a` with its link to `z` intact. Sorting by span ID reverses this pair. The independent R2 control uses another trace and passes on the baseline. The first fixture keeps both spans but drops references to parents outside the input. Expect exit 1 and one of two requirements passing.
 
 ```sh
 factory run --demo --repo "$target" --task "$example/task.toml" \

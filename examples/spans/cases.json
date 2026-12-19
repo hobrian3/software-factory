@@ -4,21 +4,23 @@
     "input": [
       {
         "trace_id": "t1",
-        "span_id": "a"
+        "span_id": "z"
       },
       {
         "trace_id": "t1",
-        "span_id": "b"
+        "span_id": "a",
+        "parent_id": "z"
       }
     ],
     "expected": [
       {
         "trace_id": "t1",
-        "span_id": "a"
+        "span_id": "z"
       },
       {
         "trace_id": "t1",
-        "span_id": "b"
+        "span_id": "a",
+        "parent_id": "z"
       }
     ]
   },
