@@ -84,6 +84,19 @@ class Job(Runtime, Command):
     name: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
     required: bool = True
     service: bool = False
+    dependencies: Literal["python", "npm"] | None = None
+
+    @model_validator(mode="after")
+    def prepared(self):
+        if self.dependencies and (self.env or self.service):
+            raise ValueError("Prepared checks cannot override environment or network")
+        if self.dependencies == "npm" and self.command not in (
+            ["npm", "run", n] for n in ("test", "lint", "build")
+        ):
+            raise ValueError("Choose npm run test, lint or build explicitly")
+        if self.image.startswith("factory-deps:") and not self.dependencies:
+            raise ValueError("Declare dependencies for a prepared image")
+        return self
 
 
 class Application(Runtime):

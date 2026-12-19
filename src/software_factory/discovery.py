@@ -107,7 +107,15 @@ def discover(root: Path) -> dict:
     scripts = {}
     if node:
         manifests.add("package.json")
-        locks.update(files & {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"})
+        locks.update(
+            files
+            & {
+                "package-lock.json",
+                "npm-shrinkwrap.json",
+                "yarn.lock",
+                "pnpm-lock.yaml",
+            }
+        )
         package = json.loads(_read(root / "package.json") or "{}")
         if not isinstance(package, dict) or not isinstance(
             package.get("scripts", {}), dict
@@ -123,8 +131,9 @@ def discover(root: Path) -> dict:
             )
         scripts = {
             key: [manager if manager in ("yarn", "pnpm") else "npm", "run", key]
-            for key in ("test", "lint", "typecheck", "dev", "test:e2e")
-            if key in package.get("scripts", {})
+            for key in ("test", "lint", "build", "typecheck", "dev", "test:e2e")
+            if isinstance(package.get("scripts", {}).get(key), str)
+            and package["scripts"][key].strip()
         }
     return {
         "language": "javascript"

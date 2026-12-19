@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 from uuid import uuid4
 
-from .. import verification
+from .. import dependencies, verification
 from ..models import Verification
 from ..verification import container_command, owned_container
 from ..verification import remove_container as remove_container
@@ -35,6 +35,7 @@ def fingerprint():
                 DRIVER.with_name("config.py"),
                 DRIVER.with_name("local.py"),
                 DRIVER.with_name("requirements.py"),
+                Path(dependencies.__file__),
             )
         )
     ).hexdigest()
@@ -62,6 +63,20 @@ def process(root, runtime, argv, service=None, data=b"", *, browser=False):
         elif browser and part.startswith("--tmpfs=/tmp:"):
             args[i] = part.replace("32m", "192m")
     args[2:2] = [f"--env={key}={value}" for key, value in runtime.env.items()]
+    if getattr(runtime, "dependencies", None):
+        args[2:2] = ["--env=HOME=/tmp", "--env=NPM_CONFIG_USERCONFIG=/dev/null"]
+        # Suppress automatic proxy injection from the Docker client's config.
+        args[2:2] = [
+            f"--env={key}="
+            for name in (
+                "http_proxy",
+                "https_proxy",
+                "ftp_proxy",
+                "all_proxy",
+                "no_proxy",
+            )
+            for key in (name, name.upper())
+        ]
     with owned_container(args, name), TemporaryFile() as stream:
         stream.write(data)
         stream.seek(0)
@@ -250,6 +265,8 @@ def verify(root, spec, inputs, folder, *, hints=None):
     checks = []
     files = {}
     details = {}
+    if prepared := dependencies.validate(root, spec):
+        details["dependencies"] = prepared
 
     def add(name, code, start, required=True, **extra):
         checks.append(
@@ -339,7 +356,10 @@ def verify(root, spec, inputs, folder, *, hints=None):
                 for job in spec.commands:
                     start = time.monotonic()
                     code, raw = execute(
-                        root, job, job.command, service if job.service else None
+                        root,
+                        job,
+                        dependencies.command(job),
+                        service if job.service else None,
                     )
                     if verification.docker_failed(code, raw, required=job.required):
                         raise RuntimeError("Docker failed during command " + job.name)

@@ -6,6 +6,8 @@ Run project commands from the target repository and `examples/` scripts from the
 
 ## Project setup
 
+For locked Python, npm or mixed repositories see [managed dependencies](managed-dependencies.md). It covers subproject discovery, machine trust, explicit preparation and offline execution.
+
 `factory onboard --repo .` reads metadata without installing dependencies or running project scripts. Add `--write` to create a missing `.factory/config.toml`. The generated file lists Python presets only. If it contains `checks = []`, choose presets or provide a versioned profile.
 
 | Setup | What to prepare |

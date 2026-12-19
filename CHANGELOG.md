@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.8.0 — Managed Dependency Preparation
+
+**Local preview.** [Review notes](.github/releases/v0.8.0.md)
+
+- Prepare locked Python and npm projects from machine-approved HTTPS sources. Run independent backend and frontend commands offline against pinned images.
+
 ## v0.7.0 — Local Spec-Driven Delivery
 
 **Local preview.** [Review notes](.github/releases/v0.7.0.md)
