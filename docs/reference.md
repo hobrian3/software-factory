@@ -18,6 +18,8 @@ For locked Python, npm or mixed repositories see [managed dependencies](managed-
 
 Commit approved project settings for local verification. Pull or build trusted images with dependencies ahead of time. Verification never pulls missing images.
 
+For Software Factory itself, run `sh scripts/build-self-image.sh` from the reviewed checkout. The committed profile runs Ruff and the non-Docker suite with Git, package metadata and Tini to reap subprocesses within the PID limit. Run Docker integration tests separately as described in [development checks](../AGENTS.md#development-checks).
+
 ### Readiness
 
 Run `factory doctor --repo .` after committing reviewed settings, or include
