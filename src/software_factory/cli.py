@@ -35,6 +35,7 @@ from .harness.config import (
     parse,
     project_checks,
 )
+from .harness.requirements import approve
 from .metrics import breakdown
 from .models import Task
 from .replay import bundle, reverify
@@ -111,6 +112,14 @@ def outcome(run: Run):
     typer.echo(
         f"{state} after {len(run.report['attempts'])} attempt(s). Artifacts in {run.path}"
     )
+    if trace := run.report.get("coverage"):
+        typer.echo(
+            f"Requirements {trace['passed']}/{trace['total']} passed · patch {trace['patch_sha256'] or 'unverified'}"
+        )
+        for row in trace["requirements"]:
+            typer.echo(
+                f"{row['id']} {row['check_id']} · baseline {row['baseline']} ({row['baseline_evidence'] or '-'}) · candidate {row['candidate']} ({row['candidate_evidence'] or '-'})"
+            )
     if run.report.get("review_mode", "off") != "off" and run.report.get("attempts"):
         last = run.report["attempts"][-1]
         typer.echo(
@@ -175,6 +184,12 @@ def run(
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
     task: Path = typer.Option(..., exists=True, dir_okay=False),
     verification: Path | None = None,
+    requirements: Annotated[
+        Path | None,
+        typer.Option(
+            help="External TOML mapping of Markdown requirements to named data checks."
+        ),
+    ] = None,
     agent: str | None = None,
     agent_model: str | None = None,
     review: Literal["off", "advisory", "enforced"] = "off",
@@ -226,7 +241,8 @@ def run(
             if fixtures:
                 raise ValueError("--fixtures requires --demo")
         verification = verification or task.parent / "verification.toml"
-        definition = Task.load(task)
+        task_data = task.read_bytes()
+        definition = Task.model_validate(tomllib.loads(task_data.decode()))
         policy = verification.read_bytes()
         if include_project_checks:
             names = project_checks(repo)
@@ -237,12 +253,17 @@ def run(
         spec = parse(policy)
         if isinstance(spec, Harness) and not (spec.browser or spec.data):
             raise ValueError("Independent tasks require browser or data acceptance")
-        files = inputs(verification, spec, repo)
+        files = inputs(verification, spec, repo, named=requirements is not None)
         if any(path.resolve().is_relative_to(repo) for path in (out, verification)):
             raise ValueError(
                 "Keep verification and artifacts outside the target repository"
             )
         base = revision(repo)
+        approval = (
+            approve(requirements, repo, base, definition, spec, files, verification)
+            if requirements
+            else {}
+        )
         with closing(connect(out)) as db:
             repairs = (
                 authorize(out, db, base, review_repair, max_review_repairs)
@@ -253,10 +274,11 @@ def run(
             if repairs:
                 record.report["repair_policy"] = repairs
             record.enqueue(
-                task.read_bytes(),
+                task_data,
                 policy,
                 files.pop("acceptance.py"),
                 extra_inputs=files,
+                **approval,
                 repo=str(repo),
                 task_id=definition.id,
                 agent_model=agent_model,

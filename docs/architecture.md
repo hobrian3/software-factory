@@ -28,6 +28,8 @@ At submission, `factory run` pins the target's committed `HEAD` and copies the t
 
 The task lists editable files in `allowed_paths` and extra read-only inputs in `context`. The agent proposes whole-file replacements. Only the factory writes them, after validating the paths and proposal.
 
+The optional [requirements mapping](reference.md#requirement-mapping) binds committed Markdown to named external data cases. Submission hashes both approval files with the other private inputs. The data harness records each comparison under the data check, so a suite total alone cannot satisfy a requirement. Only the task and approved source context reach the coding agent. Every retry and authorized repair follows the same candidate gate. The manifest binds the historical baseline, mapping, spec, cases and verified patch. Replay compares individual outcomes as well as the overall verdict.
+
 ## Verification
 
 For functional tasks, the independent suite must fail on the pinned commit before generation starts. A timeout or infrastructure error blocks the run. Explicit documentation tasks skip the baseline, can only change recognized documentation files, and still require independent checks.

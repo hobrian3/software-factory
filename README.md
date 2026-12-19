@@ -6,6 +6,8 @@ Write the change yourself, use Codex or GitHub Copilot directly, or delegate a t
 
 **[Verify your first Python change](docs/getting-started.md)** · [Try the credential-free demo](#run-the-demo) · [Troubleshooting](docs/reference.md#troubleshooting)
 
+**Local v0.7 preview** · [Deliver a Markdown feature spec](examples/spans/README.md) with two independent checks, a rejected partial fix and a model-free replay. Use the wheel built from this checkout for this example.
+
 ```mermaid
 flowchart LR
   Edits[Working tree] -->|verify| Copy[Disposable checkout]

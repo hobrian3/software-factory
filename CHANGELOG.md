@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.7.0 — Local Spec-Driven Delivery
+
+**Local preview.** [Review notes](.github/releases/v0.7.0.md)
+
+- Map committed Markdown requirements to independent JSON checks, gate delivery on reproduction and controls, and inspect or replay per-requirement evidence.
+
 ## v0.6.1 — Offline Distribution and Upgrade Support
 
 **Pending engineering review.** [Release notes and upgrade guidance](.github/releases/v0.6.1.md)

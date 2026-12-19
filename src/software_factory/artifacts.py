@@ -118,7 +118,12 @@ class Run:
             (self.path / filename).write_bytes(data)
             self.report[name + "_sha256"] = hashlib.sha256(data).hexdigest()
         for key, data in (extra_inputs or {}).items():
-            if key not in ("cases.json", "approved.png"):
+            if key not in (
+                "cases.json",
+                "approved.png",
+                "requirements.toml",
+                "spec.md",
+            ):
                 raise ValueError("Unexpected input")
             (self.path / key).write_bytes(data)
             self.report.setdefault("extra_inputs", {})[key] = hashlib.sha256(
@@ -142,6 +147,19 @@ class Run:
     def save(self):
         if self.active_since is not None:
             self.report["execution_seconds"] = time.monotonic() - self.active_since
+        if mapping := self.report.get("requirements"):
+            from .harness.requirements import coverage
+
+            r = self.report
+            attempt = r["attempts"][-1] if r["attempts"] else {}
+            if r.get("patch_attempt", 0) > len(r["attempts"]):
+                attempt = {"patch_sha256": r["patch_sha256"]}
+            r["coverage"] = attempt.get("coverage") or coverage(
+                mapping,
+                r.get("baseline", {}),
+                attempt,
+                f"attempts/{len(r['attempts']):03d}/verification.json#",
+            )
         if self.report.get("reviews"):
             self.report["review_repairs"] = list(review_repairs(self.report))
         if policy := self.report.get("repair_policy"):

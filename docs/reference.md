@@ -59,6 +59,19 @@ By default, `verification.toml` lives beside the task. Use `--verification PATH`
 
 Set `kind = "documentation"` for documentation-only changes. The factory classifies the cumulative diff. Functional work must change implementation beyond tests and docs.
 
+## Requirement mapping
+
+For opt-in functional delivery, add `--requirements PATH` to `factory run`. See the [copyable example](../examples/spans/README.md). The mapping applies only to independent named JSON cases in a version 1 data profile. Other mandatory checks and enforced review still gate delivery.
+
+1. Commit a UTF-8 Markdown file in the target. List it in the task's `context` and exclude it from `allowed_paths`. Every level-two heading must be a line like `## R1 — Preserve distinct spans` with a unique positive ID (R plus 1–9 digits, no leading zero). Use plain headings without fenced blocks. Plans and task breakdowns are optional. The spec and mapping each have a 64,000-byte limit.
+2. Outside the target, write a [TOML mapping](../examples/spans/requirements.toml) with `version = 1`, the repository-relative `spec` path and one `[[requirements]]` row per ID. Give each row an `id`, a distinct `check_id` and a `baseline` of `expected_failure` or `must_pass`. Include at least one of each. Check IDs start with an ASCII letter or digit and use letters, digits, underscores or hyphens, up to 64 characters.
+3. Supply an external [profile](../examples/spans/verification.toml) with a [JSON array](../examples/spans/cases.json) of 2–32 objects containing exactly `check_id`, `input` and `expected`. Map every case once. Use distinct inputs and keep private values out of the task and target. Each invocation receives only its own input. Factory compares the entire JSON output outside the container. All cases share the data timeout.
+4. A valid JSON mismatch from a successful process establishes a behavioral failure. The intended defects must reproduce, controls must pass and unrelated required checks must pass. Missing results, malformed output and timeouts cannot establish reproduction. Each candidate must pass every mapped check on the same patch.
+
+The terminal and `factory inspect RUN_ID` show the latest coverage. Each completed attempt also records its own `coverage`, including the patch SHA-256, check IDs, baseline and candidate outcomes, and evidence references. Follow a run-relative file path and JSON Pointer after `#`. An absent result is `unverified`. Coverage counts passed requirements independently of the overall delivery verdict.
+
+Keep the original approval files unchanged for resume. Changes to the mapping, spec, profile or data cases require a new submission. Replay uses pinned copies and rechecks only the candidate, with references into the separate replay JSON. The baseline and review stay historical. Runs without requirements have no coverage section.
+
 ## Check configuration
 
 | Type | Contract |

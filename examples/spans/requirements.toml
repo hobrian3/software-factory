@@ -1,0 +1,12 @@
+version = 1
+spec = "specs/span-export/spec.md"
+
+[[requirements]]
+id = "R1"
+check_id = "distinct-spans"
+baseline = "expected_failure"
+
+[[requirements]]
+id = "R2"
+check_id = "parent-link"
+baseline = "must_pass"
