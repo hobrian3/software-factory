@@ -229,6 +229,27 @@ def npm_plan(files, sources):
             raise RegistryError(
                 "Stale npm lockfile. Regenerate and review it before preparation"
             )
+    required = set(package.get("dependencies", {})) - set(
+        package.get("optionalDependencies", {})
+    )
+    required.update(package.get("devDependencies", {}))
+    peers = package.get("peerDependenciesMeta", {})
+    required.update(
+        name
+        for name in package.get("peerDependencies", {})
+        if peers.get(name, {}).get("optional") is not True
+    )
+    for name in required:
+        entry = entries.get("node_modules/" + name)
+        if not isinstance(entry, dict) or not all(
+            isinstance(entry.get(key), str) and entry[key].strip()
+            for key in ("version", "resolved", "integrity")
+        ):
+            raise RegistryError(
+                "Incomplete npm lockfile. Each required direct dependency needs a "
+                "node_modules entry with version, resolved and integrity. "
+                "Regenerate and review the lockfile before preparation"
+            )
     if "overrides" in package or "workspaces" in entries[""]:
         raise RegistryError("Unsupported npm overrides or workspace")
     plan = []

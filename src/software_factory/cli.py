@@ -802,7 +802,7 @@ def verify(
             if out == Path(os.getenv("FACTORY_HOME", DEFAULT)).resolve()
             else f" --out {shlex.quote(str(out))}"
         )
-        rerun = f"factory replay {run.path.name}"
+        rerun = f"factory replay {run.path.name}{out_arg}"
         if as_json:
             typer.echo(
                 json.dumps({**run.report, "artifacts": str(run.path), "rerun": rerun})
@@ -821,7 +821,7 @@ def verify(
             if result["status"] != "passed":
                 typer.echo(f"factory inspect {run.path.name}{out_arg}")
             typer.echo(
-                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}{out_arg}"
+                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}"
             )
         if result["status"] != "passed":
             raise typer.Exit(1)

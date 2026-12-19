@@ -355,3 +355,71 @@ def test_machine_settings_do_not_enable_ambient_key_logging(lab, monkeypatch, tm
     )
     with pytest.raises(registry.RegistryError, match="CA bundle"):
         deps.settings(profile, repo)
+
+
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        ("one", None),
+        ("@demo/two", None),
+        ("one", "version"),
+        ("one", "resolved"),
+        ("one", "integrity"),
+    ],
+)
+def test_incomplete_direct_lock(lab, factory, monkeypatch, name, field):
+    repo, profile, _, requests = lab
+    monkeypatch.setattr(deps, "inspect_base", lambda _: "unused")
+    monkeypatch.setattr(deps, "build", lambda *a, **kw: pytest.fail("unexpected build"))
+    path = repo / "frontend/package-lock.json"
+    lock = json.loads(path.read_bytes())
+    key = "node_modules/" + name
+    if field:
+        del lock["packages"][key][field]
+    else:
+        del lock["packages"][key]
+    path.write_text(json.dumps(lock))
+    before = path.read_bytes()
+    try:
+        result = factory(
+            "prepare",
+            "--repo",
+            repo,
+            "--operator",
+            profile,
+            "--project",
+            "frontend",
+            "--tool",
+            "npm",
+            code=2,
+        )
+    finally:
+        assert requests == []
+        assert path.read_bytes() == before
+    assert "Incomplete npm lockfile" in result and "Regenerate" in result
+
+
+@pytest.mark.parametrize(
+    ("group", "optional"),
+    [
+        ("devDependencies", False),
+        ("peerDependencies", False),
+        ("peerDependencies", True),
+        ("optionalDependencies", True),
+    ],
+)
+def test_direct_lock_requirements(lab, group, optional):
+    repo, profile, _, _ = lab
+    files = deps.project_files(repo, "frontend", "npm")
+    package, lock = map(json.loads, files.values())
+    for root in (package, lock["packages"][""]):
+        root[group] = {"extra": "1.0.0"}
+        if group == "peerDependencies" and optional:
+            root["peerDependenciesMeta"] = {"extra": {"optional": True}}
+    files = {"package.json": json.dumps(package), "package-lock.json": json.dumps(lock)}
+    sources, _, _ = deps.settings(profile, repo)
+    if optional:
+        assert len(deps.npm_plan(files, sources)) == 2
+    else:
+        with pytest.raises(registry.RegistryError, match="Incomplete npm lockfile"):
+            deps.npm_plan(files, sources)
