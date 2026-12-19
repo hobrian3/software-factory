@@ -236,6 +236,8 @@ def create(run, destination, portable=False, include_image=False):
                     timeout=10,
                 )
             )
+            if "software-factory.dependencies" in (config.get("Labels") or {}):
+                raise ValueError("Prepared dependency images are private")
             for entry in config.get("Env") or []:
                 if re.search(
                     r"(?i)(secret|token|password|private_key|api_key|credential)",

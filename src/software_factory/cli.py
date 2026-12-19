@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import typer
 
-from . import distribution, updates
+from . import dependencies, distribution, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Run, connect, now, write
@@ -77,7 +77,8 @@ def factory(ctx: typer.Context):
                 )
             except ValueError as exc:
                 raise typer.BadParameter(str(exc)) from exc
-        updates.notify()
+        if ctx.invoked_subcommand not in ("prepare", "doctor"):
+            updates.notify()
 
 
 def show_review(entry, decision=None):
@@ -705,13 +706,19 @@ def worker(out: Output = DEFAULT):
 
 @app.command()
 def onboard(
+    project: str = ".",
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
     write: bool = False,
 ):
     """Inspect local metadata. With --write create a reviewable project config."""
     try:
         head = revision(repo)
-        info = discover(repo)
+        root = repo / project
+        if not root.is_relative_to(repo) or root.resolve() != root:
+            raise ValueError("Select a project inside the repository")
+        if project != "." and write:
+            raise ValueError("Use a versioned profile with command cwd for subprojects")
+        info = discover(root)
         config = safe_file(repo, ".factory/config.toml")
         if write:
             config.parent.mkdir(exist_ok=True)
@@ -795,7 +802,7 @@ def verify(
             if out == Path(os.getenv("FACTORY_HOME", DEFAULT)).resolve()
             else f" --out {shlex.quote(str(out))}"
         )
-        rerun = f"factory replay {run.path.name}"
+        rerun = f"factory replay {run.path.name}{out_arg}"
         if as_json:
             typer.echo(
                 json.dumps({**run.report, "artifacts": str(run.path), "rerun": rerun})
@@ -814,14 +821,51 @@ def verify(
             if result["status"] != "passed":
                 typer.echo(f"factory inspect {run.path.name}{out_arg}")
             typer.echo(
-                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}{out_arg}"
+                f"{run.report['mode']} {result['status']} · {run.path} · {rerun}"
             )
         if result["status"] != "passed":
             raise typer.Exit(1)
 
 
 @app.command()
-def doctor(repo: Path = Path("."), verification: Path | None = None):
+def prepare(
+    operator: Annotated[Path, typer.Option()],
+    tool: Annotated[Literal["pip", "uv", "npm"], typer.Option()],
+    repo: Path = Path("."),
+    project: str = ".",
+    image: str | None = None,
+):
+    """Build a local image from approved locked dependencies without project code."""
+    repo = repo.resolve()
+    image = image or ("factory-deps:npm" if tool == "npm" else "factory-deps:python")
+    try:
+        revision(repo)
+        result = dependencies.prepare(operator, repo, project, tool, image)
+    except dependencies.RegistryError as exc:
+        raise typer.BadParameter(str(exc)) from None
+    except (
+        ValueError,
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        IndexError,
+    ):
+        raise typer.BadParameter(
+            "Invalid project, operator inputs or unavailable preparation tools"
+        ) from None
+    typer.echo(json.dumps(dict(image=image, **result), indent=2))
+
+
+@app.command()
+def doctor(
+    repo: Path = Path("."),
+    verification: Path | None = None,
+    operator: Path | None = None,
+    connect: bool = False,
+):
     """Check verification prerequisites. Run verify to test application dependencies."""
     from .harness import browser_check
     from .harness.config import resolve
@@ -859,6 +903,26 @@ def doctor(repo: Path = Path("."), verification: Path | None = None):
         )
     data["environment_ready"] = bool(data["head"]) and data["docker"] == "ready"
 
+    if operator:
+        try:
+            machine = dependencies.diagnose(operator, repo, connect)
+            data["operator"] = machine
+            if "missing" in machine["base_images"].values():
+                issues.append("Missing preparation base image")
+            if connect and machine["offline"]:
+                issues.append("Offline mode. Connections untested")
+            elif connect and any(
+                v != "reachable"
+                for k in ("host", "build_container")
+                for v in machine[k].values()
+            ):
+                issues.append("Operator endpoint checks failed")
+        except dependencies.RegistryError as exc:
+            issues.append(str(exc))
+        except (ValueError, OSError, subprocess.SubprocessError):
+            issues.append("Invalid operator settings or unavailable tools")
+    elif connect:
+        issues.append("Connection checks require --operator")
     if data["head"]:
         try:
             if git(
@@ -887,6 +951,10 @@ def doctor(repo: Path = Path("."), verification: Path | None = None):
                     repo if verification else root,
                     development=not verification,
                 )
+                if isinstance(spec, Harness) and any(
+                    job.dependencies for job in spec.commands
+                ):
+                    data["dependencies"] = dependencies.validate(root, spec)
             data["configuration"] = "external" if verification else "committed"
             data["capabilities"] = (
                 spec.capabilities if isinstance(spec, Harness) else ["legacy"]

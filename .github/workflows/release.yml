@@ -86,6 +86,10 @@ jobs:
           def key(tag): return tuple(map(int,tag[1:].split(".")))
           tags = [s.strip() for s in sys.stdin if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",s.strip())]
           print(max((t for t in tags if key(t)<key(os.environ["GITHUB_REF_NAME"])),key=key))')
+          if [ "$GITHUB_REF_NAME" = v0.8.0 ] && [ "$previous" != v0.7.0 ]; then
+            echo "Validate v0.8.0 against the preceding v0.7.0 release" >&2
+            exit 1
+          fi
           gh release download "$previous" -p '*.whl' -p SHA256SUMS -D previous
           (cd previous && grep '\.whl$' SHA256SUMS | shasum -a 256 -c -)
       - name: Assemble native archive

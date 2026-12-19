@@ -75,6 +75,8 @@ Each repair must pass the original suite and every retained reproduction check b
 
 ## Isolation and limits
 
+[Managed preparation](managed-dependencies.md) is a separate operator action. Only the host downloader reads registry tokens. A fixed network-isolated recipe installs hash-checked artifacts. The command harness checks the reconstructed manifests against the pinned image before executing any managed job. Neither the provider nor replay receives a machine profile.
+
 The design assumes one trusted local operator. It relies on the operator's Git configuration, factory installation, Docker daemon, images, and acceptance code. Treat repository contents, proposals, and candidate output as untrusted.
 
 Candidate code runs in Docker with a read-only source mount, masked Git metadata, no host credentials or Docker socket, and no external network. Services and browser checks can communicate over isolated loopback. Docker shares the host kernel. Legacy local pytest acceptance runs on the host.

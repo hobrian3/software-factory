@@ -1,4 +1,5 @@
 import json
+import shlex
 import shutil
 import subprocess
 import zipfile
@@ -942,3 +943,24 @@ def test_diagnostic_record_context():
     )
     assert harness.diagnostics(raw) == b"AssertionError\n1 failed\n2 passed\n1 skipped"
     assert harness.diagnostics(b"F401 unused import\n", "ruff") == b"F401"
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("directory", [None, "custom", "state with spaces"])
+def test_json_rerun(factory, repo, tmp_path, directory):
+    config = repo / ".factory/config.toml"
+    config.parent.mkdir()
+    config.write_text("""version=1
+[harness]
+capabilities=["commands"]
+[[harness.commands]]
+name="python"
+image="python:3.12-slim"
+command=["python","--version"]
+""")
+    commit(repo)
+    args = ["--out", str(tmp_path / directory)] if directory else []
+    report = json.loads(factory("verify", "--repo", repo, "--json", *args))
+    command = shlex.split(report["rerun"])
+    assert command == ["factory", "replay", report["run_id"], *args]
+    assert json.loads(factory(*command[1:]))["matches"]

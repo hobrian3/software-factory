@@ -38,6 +38,7 @@ jobs:
         run: |
           uv sync --locked
           docker pull python:3.12-slim
+          docker pull node:22-alpine
           sh examples/python/build-image.sh
           sh examples/invoices/build-image.sh
           docker build -t software-factory-browser:1.56 - < examples/annotations/Dockerfile
