@@ -6,7 +6,7 @@ sh examples/python/build-image.sh
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
 uv build --wheel --out-dir "$context"
-docker build -t software-factory-self:0.8.1 -f - "$context" <<'DOCKER'
+docker build -t software-factory-self:0.9.0 -f - "$context" <<'DOCKER'
 FROM software-factory-python:local
 RUN apt-get update && apt-get install -y --no-install-recommends git tini && rm -rf /var/lib/apt/lists/*
 COPY *.whl /tmp/

@@ -151,3 +151,7 @@ becomes the one rollback copy beside the uv tools directory (by default
 `.tools-software-factory-offline`). Failure restores the old tool. A subsequent installer invocation
 recovers an interrupted transaction. No migration touches the execution database,
 verification evidence, project configuration or provider settings.
+
+## Standalone image checks
+
+[Final-image verification](final-image.md) shares Docker capability checks and ownership-based cleanup. It runs the image defaults without mounting a checkout. A separate trusted probe joins only the service network namespace. The private SQLite image records are outside the task queue, acceptance and bundle paths. Replay pins the original image and probe identities and checks the verifier and profile fingerprints.

@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import typer
 
-from . import dependencies, distribution, updates
+from . import dependencies, distribution, findings, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Run, connect, now, write
@@ -40,7 +40,8 @@ from .metrics import breakdown
 from .models import Task
 from .replay import bundle, reverify
 from .skills import skills
-from .workspace import git, safe_file
+from .verification import final_image
+from .workspace import git, revision, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
@@ -155,15 +156,6 @@ def reviewer_name(name):
     if name not in LIVE_REVIEWERS:
         raise ValueError("Choose --review-agent from " + ", ".join(LIVE_REVIEWERS))
     return name
-
-
-def revision(repo: Path) -> str:
-    if (
-        Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
-        != repo
-    ):
-        raise ValueError("Expected Git repository root")
-    return git(repo, "rev-parse", "HEAD").decode().strip()
 
 
 ReviewRepair = Annotated[
@@ -329,6 +321,49 @@ def status(
             typer.echo(f"{key}  {state:9} {task}")
 
 
+@app.command("findings")
+def list_findings(
+    finding_id: Annotated[str | None, typer.Argument()] = None,
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """List repository failures or inspect one local finding."""
+    with operation("Findings"), findings.database(out, repo) as db:
+        typer.echo(
+            json.dumps(findings.query(db, out, repo.resolve(), finding_id), indent=2)
+        )
+
+
+@app.command()
+def note_finding(
+    observation: findings.Observation,
+    evidence: Annotated[str, typer.Option()],
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """Record an external observation with an opaque evidence hash."""
+    repo = repo.resolve()
+    with operation("Observation"), findings.database(out, repo) as db:
+        typer.echo(findings.note(db, repo, revision(repo), observation, evidence))
+
+
+@app.command()
+def link_finding(
+    finding_id: str,
+    fix: Annotated[str, typer.Option()],
+    regression: Annotated[str, typer.Option()],
+    confirm: Annotated[str, typer.Option()],
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """Link a later pass of the failed check at a full fix commit. Other observations remain unverified."""
+    with operation("Link"), findings.database(out, repo) as db:
+        result = findings.link(
+            db, out, repo.resolve(), finding_id, fix, regression, confirm
+        )
+        typer.echo(json.dumps(result, indent=2))
+
+
 @app.command()
 def metrics(out: Output = DEFAULT):
     """Aggregate observed runs in this queue as JSON."""
@@ -343,8 +378,13 @@ def inspect(run_id: str, out: Output = DEFAULT):
     """Print a run report as JSON."""
     with closing(connect(out)) as db:
         try:
-            typer.echo(json.dumps(Run.load(out, db, run_id).report, indent=2))
-        except ValueError as exc:
+            report = (
+                final_image.load(db, run_id)[0]
+                if run_id.startswith("img-")
+                else Run.load(out, db, run_id).report
+            )
+            typer.echo(json.dumps(report, indent=2))
+        except (ValueError, sqlite3.Error) as exc:
             raise typer.BadParameter(error_message(exc)) from exc
 
 
@@ -632,7 +672,7 @@ def replay(
     repo: Path | None = None,
     sha256: str | None = None,
 ):
-    """Reverify a run or a bundle without invoking any coding agent."""
+    """Reverify without a coding agent. Image replay reports observed failure evidence separately from the verdict."""
     if bool(run_id) == bool(archive) or (not archive and (repo or sha256)):
         raise typer.BadParameter(
             "Choose RUN_ID or --bundle PATH [--repo PATH] [--sha256 DIGEST]"
@@ -648,7 +688,11 @@ def replay(
                 result = bundle.replay_bundle(archive, repo, sha256)
             else:
                 with read_state(out) as db:
-                    result = reverify(Run.load(out, db, run_id))
+                    result = (
+                        final_image.replay(db, run_id)
+                        if run_id.startswith("img-")
+                        else reverify(Run.load(out, db, run_id))
+                    )
         finally:
             directory = out / "replays"
             directory.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -828,6 +872,24 @@ def verify(
 
 
 @app.command()
+def verify_image(
+    image: str,
+    verification: Annotated[Path, typer.Option()],
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """Check a prebuilt image independently of candidate acceptance."""
+    repo = repo.resolve()
+    if out.resolve().is_relative_to(repo):
+        raise typer.BadParameter("Keep state outside the repository")
+    with operation("Image verification", as_json=True), closing(connect(out)) as db:
+        result = final_image.record(db, repo, revision(repo), image, verification)
+    typer.echo(json.dumps(result, indent=2))
+    if result["status"] != "passed":
+        raise typer.Exit(2 if result["status"] == "blocked" else 1)
+
+
+@app.command()
 def prepare(
     operator: Annotated[Path, typer.Option()],
     tool: Annotated[Literal["pip", "uv", "npm"], typer.Option()],
@@ -861,6 +923,8 @@ def prepare(
 
 @app.command()
 def doctor(
+    ctx: typer.Context,
+    out: Output = DEFAULT,
     repo: Path = Path("."),
     verification: Path | None = None,
     operator: Path | None = None,
@@ -876,6 +940,7 @@ def doctor(
     repo = repo.resolve()
     issues = []
     data = dict(
+        storage=findings.storage(out, ctx.get_parameter_source("out").name.lower()),
         head=None,
         docker="unavailable",
         configuration="unchecked",

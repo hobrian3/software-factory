@@ -29,6 +29,22 @@ def git(root: Path, *args: str, commit_date: str | None = None) -> bytes:
     ).stdout
 
 
+def revision(repo: Path, ref: str = "HEAD") -> str:
+    if (
+        Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+        != repo
+    ):
+        raise ValueError("Expected Git repository root")
+    try:
+        return (
+            git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+            .decode()
+            .strip()
+        )
+    except subprocess.CalledProcessError:
+        raise ValueError("Expected an existing Git commit in this repository") from None
+
+
 def snapshot(repo: Path, root: Path, base: str | None = None) -> str:
     base = base or git(repo, "rev-parse", "HEAD").decode().strip()
     git(root.parent, "clone", "--no-local", "--no-checkout", "--", str(repo), root.name)
