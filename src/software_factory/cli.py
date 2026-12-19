@@ -40,6 +40,7 @@ from .metrics import breakdown
 from .models import Task
 from .replay import bundle, reverify
 from .skills import skills
+from .verification import final_image
 from .workspace import git, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
@@ -343,8 +344,13 @@ def inspect(run_id: str, out: Output = DEFAULT):
     """Print a run report as JSON."""
     with closing(connect(out)) as db:
         try:
-            typer.echo(json.dumps(Run.load(out, db, run_id).report, indent=2))
-        except ValueError as exc:
+            report = (
+                final_image.load(db, run_id)[0]
+                if run_id.startswith("img-")
+                else Run.load(out, db, run_id).report
+            )
+            typer.echo(json.dumps(report, indent=2))
+        except (ValueError, sqlite3.Error) as exc:
             raise typer.BadParameter(error_message(exc)) from exc
 
 
@@ -648,7 +654,11 @@ def replay(
                 result = bundle.replay_bundle(archive, repo, sha256)
             else:
                 with read_state(out) as db:
-                    result = reverify(Run.load(out, db, run_id))
+                    result = (
+                        final_image.replay(db, run_id)
+                        if run_id.startswith("img-")
+                        else reverify(Run.load(out, db, run_id))
+                    )
         finally:
             directory = out / "replays"
             directory.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -825,6 +835,24 @@ def verify(
             )
         if result["status"] != "passed":
             raise typer.Exit(1)
+
+
+@app.command()
+def verify_image(
+    image: str,
+    verification: Annotated[Path, typer.Option()],
+    repo: Path = Path("."),
+    out: Output = DEFAULT,
+):
+    """Check a prebuilt image independently of candidate acceptance."""
+    repo = repo.resolve()
+    if out.resolve().is_relative_to(repo):
+        raise typer.BadParameter("Keep state outside the repository")
+    with operation("Image verification", as_json=True), closing(connect(out)) as db:
+        result = final_image.record(db, repo, revision(repo), image, verification)
+    typer.echo(json.dumps(result, indent=2))
+    if result["status"] != "passed":
+        raise typer.Exit(2 if result["status"] == "blocked" else 1)
 
 
 @app.command()

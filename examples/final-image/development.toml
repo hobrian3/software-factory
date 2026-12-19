@@ -1,0 +1,16 @@
+version = 1
+
+[harness]
+capabilities = ["commands"]
+
+[harness.application]
+image = "python:3.12-slim"
+start = ["python", "-I", "service.py"]
+env = { MODE = "ready" }
+ready_url = "http://127.0.0.1:8080/ready"
+
+[[harness.commands]]
+name = "http"
+image = "python:3.12-slim"
+service = true
+command = ["python", "-I", "-c", "import json, urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8080/ready', timeout=2))['state'] == 'ok'"]
