@@ -1,12 +1,12 @@
 # Managed Python and npm dependencies
 
-This local v0.8 preview separates online preparation from offline execution. Start with the [mixed example](../examples/managed/README.md). Existing Python workflows need neither a machine profile nor Node.
+Factory separates online preparation from offline execution. Start with the [mixed example](../examples/managed/README.md). Existing Python workflows need neither a machine profile nor Node.
 
 ## First installation
 
 Use the approved [offline installer](reference.md#offline-installation) for your platform or bootstrap the reviewed wheel with the workstation's approved native [pip trust](https://pip.pypa.io/en/stable/topics/https-certificates/) or [uv trust](https://docs.astral.sh/uv/concepts/authentication/certificates/) and [index settings](https://docs.astral.sh/uv/concepts/indexes/). Factory cannot configure its own initial download. The general installer contains no project packages or Node runtime.
 
-Provision the trusted base images through your approved Docker channel. Image pulls use [Docker host and daemon trust](https://docs.docker.com/engine/network/ca-certs/). The profile below does not change it. For an approved direct pull, use only the images needed for your projects.
+Provision the trusted base images through your approved Docker channel. Image pulls use [Docker host and daemon trust](https://docs.docker.com/engine/network/ca-certs/). The profile below does not change it. For a private registry, skip these public names and follow [Approved Docker bases](#approved-docker-bases). For approved direct pulls, use only the images needed for your projects.
 
 ```sh
 docker pull python:3.12-slim
@@ -37,11 +37,28 @@ token_file = "/path/to/read-only-npm-token"
 
 [npm.scope_tokens]
 "@internal" = "/path/to/read-only-scope-token"
+
+# Synthetic pins. Replace both with independently approved values.
+[docker.base_images]
+"docker.io/library/python:3.12-slim" = "registry.example.com:5443/team/python@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+"docker.io/library/node:22-alpine" = "registry.example.com:5443/team/node@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 ```
 
 Use absolute paths to files supplied by your secret mechanism. Each optional file holds one read-only bearer token. The host sends it only to the corresponding HTTPS prefix during preparation. Mapped scopes do not inherit the default token. Other scopes use the default registry. Enable `use_https_proxy` only for an approved HTTP CONNECT proxy in `HTTPS_PROXY`. Proxy credentials may use Basic authentication. No ambient index, npm configuration or proxy is selected automatically.
 
 Use plain HTTPS prefixes without user information, query strings, encoded paths or fragments. Redirects and alternate download hosts are refused. A registry serving artifacts outside its approved path is unsupported. Keep project files free of credentials and private machine settings. Standard npm locks contain resolved package URLs, so use only paths permitted in the repository. Treat locks, installed packages, local images, caches and run state as private.
+
+## Approved Docker bases
+
+Pass the same absolute `--operator` path across repositories. Omit the entire table for the original preloaded tags. With the table, list each needed base once. The short keys `python:3.12-slim` (pip and uv) and `node:22-alpine` (npm) also work. Python alone needs only the Python entry. Missing entries block preparation without public fallback. Project images, service probes and project Dockerfiles keep their own names. `--image` names the prepared output.
+
+Get the exact repository and SHA-256 pin from the image approval owner or signed inventory. Use a lowercase dotted registry host or IPv4 address, optional port, repository path and 64 lowercase hex digits. Exclude URL schemes, credentials, tags and variables. These Factory defaults are tags. The operator approves content independently of a pull. A byte-preserving mirror keeps the digest at the same level. A rebuild needs separate approval.
+
+Preload that exact reference outside Factory. A tag alone or the same digest under another path fails the local `RepoDigests` check. Docker may shorten official `docker.io/library/` references when it reports local digests. An index can select a different manifest per Linux engine architecture. Keep the approved index or single-manifest digest separate from Docker's local ID. Factory checks the selected manifest when Docker exposes descriptors. Classic Docker reports the repository digest, platform and local ID without that descriptor chain.
+
+Use approved Docker credentials and configure engine and builder trust through your administrator. Package tokens, CA settings and pip, uv or npm configuration cannot authorize an image pull. Factory supplies the pinned `FROM` to the bundled Dockerfile frontend without an external syntax image. It issues no pull command. BuildKit may still contact the registry even with `--pull=false` and networking disabled for installation. Have infrastructure enforce approved egress, including mirrors and authentication endpoints.
+
+Retain the prepared image and private records in `$XDG_STATE_HOME/software-factory/base-images` (default `~/.local/state/software-factory/base-images`). Records include the profile path. Keep this directory outside repositories and exports. To rotate, change the approved pin in the same profile, preload it and prepare each affected output again. Keep old images and records for replay. New work checks the preparation profile when present. Removing it permits offline use of the recorded approval. Missing evidence or a platform mismatch blocks execution.
 
 ## Review project inputs
 
@@ -104,16 +121,44 @@ For uv substitute `--tool uv` on the backend command. Provide a trusted Linux ex
 
 Keep the JSON receipt with its input digest, tool versions, OS, architecture and image ID. Checks use the pinned image and compare the reconstructed inputs before execution. Changed inputs require review and fresh preparation. A missing script or image blocks verification. npm runs only the selected script in a disposable copy with read-only dependencies. The existing 32 MiB temporary filesystem limits build output and project size. Use projects that fit and do not require writable dependencies. No credentials or registry connectivity are needed during verification, repair or replay.
 
-## Workstation smoke test
+## Managed Mac smoke test
 
-On the approved machine, use the installed package and a local reviewed checkout. Run the commands above. Compare host and build results separately. The optional probes send unauthenticated registry GETs with a four-second socket timeout. Access denial may indicate a protected root even when authenticated package retrieval works. A missing build probe can indicate unavailable host networking. Docker pull connectivity stays untested by Factory. Test it separately through the approved Docker channel.
+This is a validation procedure for a managed Mac with a Linux Docker engine. The Linux tests use cached base images and a disposable TLS package registry. Corporate authentication, Rancher Desktop and Apple silicon remain unverified.
 
-Disconnect registry access, then use the printed run ID and the same state directory.
+Start with a disposable committed Git fixture at `$repo` containing only the service command above, `backend/check.py` and an approved hashed lock. Set `$wheel` to the candidate wheel, `$wheelhouse` to its approved host dependencies and `$profile` to a private test profile using the full Python key above. Omit npm and Node. Use a private shell with tracing disabled. Keep all output local.
 
 ```sh
-FACTORY_OFFLINE=1 factory replay "$run_id"
+work=$(mktemp -d)
+python3.12 -m venv "$work/env"
+"$work/env/bin/python" -m pip install --no-index --find-links "$wheelhouse" "$wheel"
+export PATH="$work/env/bin:$PATH" FACTORY_HOME="$work/runs" XDG_STATE_HOME="$work/state" FACTORY_UPDATE_CHECK=0
+cp "$profile" "$work/operator.toml"
+profile="$work/operator.toml"
+docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
+base=$(python -c 'import sys,tomllib; print(tomllib.load(open(sys.argv[1],"rb"))["docker"]["base_images"]["docker.io/library/python:3.12-slim"])' "$profile")
+docker pull "$base"
+docker image inspect "$base" --format '{{json .RepoDigests}} {{.Os}}/{{.Architecture}} {{.Id}}'
 ```
 
-Expect matching results. In a disposable copy make one required script exit 1 and confirm verification fails while the other checks still run. Restore it and repeat. Keep prepared dependencies local. Versioned harness evidence is private. Preserve the original CLI, images and state for historical runs with different harness fingerprints.
+Authenticate first through approved Docker tooling. A registry API challenge only shows that the endpoint answered. Stop on TLS, authorization or pull errors and report them separately. Confirm the exact repository and digest appear together in the local list. Use a fresh fixture and output name. Doctor may exit 2 until the output exists.
+
+```sh
+factory doctor --repo "$repo" --operator "$profile"
+factory prepare --repo "$repo" --operator "$profile" --project backend --tool pip --image factory-deps:service
+factory doctor --repo "$repo" --operator "$profile" --connect
+```
+
+Expect a verified local digest. Check private builder records for metadata resolution and `FROM` at the approved pin. Check egress logs for any public lookup. Default doctor leaves connectivity untested. Optional `--connect` probes approved package HTTPS prefixes without credentials on the host and in a Python build using host networking (also requires Python for npm-only probes). It also tries the mapped Node base when needed. Protected package roots may deny probes. Docker pull access stays untested. A successful package request alone cannot prove builder access.
+
+Disconnect registry access and set aside only the test copy. Use the printed run ID for each replay.
+
+```sh
+mv "$profile" "$work/operator.saved"
+export FACTORY_OFFLINE=1
+factory verify --repo "$repo"
+factory replay "$run_id"
+```
+
+Expect a match. Change the disposable check to exit 1 and repeat both commands with the new run ID. Expect a matching failure. Keep the original CLI, images and state for runs with different harness fingerprints.
 
 `FACTORY_OFFLINE=1`, `UV_OFFLINE=1`, `PIP_NO_INDEX=1` or `NPM_CONFIG_OFFLINE=true` block preparation and skip connectivity probes. Use `FACTORY_OFFLINE=1` for Factory-wide offline operation.

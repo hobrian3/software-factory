@@ -964,40 +964,26 @@ def doctor(
         )
     data["environment_ready"] = bool(data["head"]) and data["docker"] == "ready"
 
-    if operator:
-        try:
-            machine = dependencies.diagnose(operator, repo, connect)
-            data["operator"] = machine
-            if "missing" in machine["base_images"].values():
-                issues.append("Missing preparation base image")
-            if connect and machine["offline"]:
-                issues.append("Offline mode. Connections untested")
-            elif connect and any(
-                v != "reachable"
-                for k in ("host", "build_container")
-                for v in machine[k].values()
-            ):
-                issues.append("Operator endpoint checks failed")
-        except dependencies.RegistryError as exc:
-            issues.append(str(exc))
-        except (ValueError, OSError, subprocess.SubprocessError):
-            issues.append("Invalid operator settings or unavailable tools")
-    elif connect:
-        issues.append("Connection checks require --operator")
-    if data["head"]:
-        try:
-            if git(
-                repo, "status", "--porcelain", "--untracked-files=all", "--", ".factory"
-            ):
-                data["configuration"] = "uncommitted"
-                raise ValueError(
-                    "Review and commit or revert changes under .factory before verifying."
-                )
-            if verification and verification.resolve().is_relative_to(repo):
-                raise ValueError(
-                    "Keep the trusted --verification profile outside the target repository."
-                )
-            with TemporaryDirectory() as tmp:
+    with TemporaryDirectory() as tmp:
+        kinds = set()
+        if data["head"]:
+            try:
+                if git(
+                    repo,
+                    "status",
+                    "--porcelain",
+                    "--untracked-files=all",
+                    "--",
+                    ".factory",
+                ):
+                    data["configuration"] = "uncommitted"
+                    raise ValueError(
+                        "Review and commit or revert changes under .factory before verifying."
+                    )
+                if verification and verification.resolve().is_relative_to(repo):
+                    raise ValueError(
+                        "Keep the trusted --verification profile outside the target repository."
+                    )
                 root = Path(tmp) / "source"
                 snapshot(repo, root, data["head"])
                 if not verification and not (root / ".factory/config.toml").exists():
@@ -1012,18 +998,54 @@ def doctor(
                     repo if verification else root,
                     development=not verification,
                 )
-                if isinstance(spec, Harness) and any(
-                    job.dependencies for job in spec.commands
+                if isinstance(spec, Harness):
+                    kinds = {
+                        job.dependencies for job in spec.commands if job.dependencies
+                    }
+                data["configuration"] = "external" if verification else "committed"
+                data["capabilities"] = (
+                    spec.capabilities if isinstance(spec, Harness) else ["legacy"]
+                )
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                if data["configuration"] == "unchecked":
+                    data["configuration"] = "invalid"
+                issues.append(error_message(exc)[:500])
+
+        if operator:
+            try:
+                machine = dependencies.diagnose(
+                    operator,
+                    repo,
+                    connect and data["configuration"] not in ("invalid", "uncommitted"),
+                    kinds or None,
+                )
+                data["operator"] = machine
+                issues.extend(
+                    base["error"]
+                    for base in machine["bases"].values()
+                    if "error" in base
+                )
+                if connect and machine["offline"]:
+                    issues.append("Offline mode. Connections untested")
+                elif connect and any(
+                    v != "reachable"
+                    for k in ("host", "build_container")
+                    for v in machine[k].values()
                 ):
-                    data["dependencies"] = dependencies.validate(root, spec)
-            data["configuration"] = "external" if verification else "committed"
-            data["capabilities"] = (
-                spec.capabilities if isinstance(spec, Harness) else ["legacy"]
-            )
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            if data["configuration"] == "unchecked":
-                data["configuration"] = "invalid"
-            issues.append(error_message(exc)[:500])
+                    issues.append("Operator endpoint checks failed")
+            except dependencies.RegistryError as exc:
+                issues.append(str(exc))
+            except (ValueError, OSError, subprocess.SubprocessError):
+                issues.append("Invalid operator settings or unavailable tools")
+        elif connect:
+            issues.append("Connection checks require --operator")
+        if kinds:
+            try:
+                data["dependencies"] = dependencies.validate(
+                    root, spec, bases=data.get("operator", {}).get("bases")
+                )
+            except dependencies.RegistryError as exc:
+                issues.append(str(exc))
 
     if not issues:
         try:

@@ -13,12 +13,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urldefrag, urljoin
 
-from . import registry, updates
+from . import base_images, registry, updates
+from .artifacts import write
+from .base_images import BASE, inspect_base
 from .models import Model
 from .registry import RegistryError, endpoint, fetch
 from .workspace import safe_file
 
-BASE = {"python": "python:3.12-slim", "npm": "node:22-alpine"}
 LABEL = "software-factory.dependencies"
 
 
@@ -39,7 +40,12 @@ class Npm(Model):
     scope_tokens: dict[str, str] = {}
 
 
+class Docker(Model):
+    base_images: dict[str, str] | None = None
+
+
 class Operator(Model):
+    docker: Docker = Docker()
     trust: Trust = Trust()
     python: Python | None = None
     npm: Npm | None = None
@@ -61,13 +67,25 @@ def private_file(path, repo, label):
         raise RegistryError(f"Missing, unreadable or unsafe {label}") from None
 
 
-def settings(path, repo):
+def operator(path, repo):
     try:
         profile = Operator.model_validate(
             tomllib.loads(
                 private_file(path.absolute(), repo, "operator profile").decode()
             )
         )
+        return profile, base_images.mappings(profile.docker.base_images)
+    except RegistryError:
+        raise
+    except (OSError, ValueError, RuntimeError):
+        raise RegistryError(
+            "Invalid operator settings. Check duplicate keys and [docker.base_images]"
+        ) from None
+
+
+def settings(path, repo):
+    try:
+        profile, mapping = operator(path, repo)
         ca = (
             private_file(profile.trust.ca_bundle, repo, "CA bundle")
             if profile.trust.ca_bundle is not None
@@ -106,14 +124,31 @@ def settings(path, repo):
             if file and not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", token):
                 raise RegistryError("Invalid registry token")
             result[name] = (url, token)
-        return result, ca, proxy
+        return result, ca, proxy, mapping
     except RegistryError:
         raise
     except (OSError, ValueError, RuntimeError):
         raise RegistryError("Invalid operator settings") from None
 
 
+def reject_override(data, kind):
+    if isinstance(data, dict):
+        if "base_images" in data or "docker" in data:
+            raise RegistryError(
+                f"Set {BASE[kind]} only in the private operator profile"
+            )
+        for value in data.values():
+            reject_override(value, kind)
+    elif isinstance(data, list):
+        for value in data:
+            reject_override(value, kind)
+
+
 def project_files(repo, cwd, kind):
+    config = safe_file(repo, ".factory/config.toml")
+    if config.is_file():
+        reject_override(tomllib.loads(config.read_text()), kind)
+
     root = repo / cwd
     if root.resolve() != root or not root.is_relative_to(repo) or not root.is_dir():
         raise RegistryError("Expected a project directory inside the repository")
@@ -136,6 +171,7 @@ def project_files(repo, cwd, kind):
             tool = tomllib.loads(
                 safe_file(directory, "pyproject.toml").read_text()
             ).get("tool", {})
+            reject_override(tool.get("software_factory", {}), kind)
             if set(tool.get("uv", {})) & {
                 "index",
                 "index-url",
@@ -200,7 +236,9 @@ def project_files(repo, cwd, kind):
     return files
 
 
-def fingerprint(files):
+def fingerprint(files, base=None):
+    if base:
+        files = {**files, "docker.base": json.dumps(base, sort_keys=True).encode()}
     return hashlib.sha256(
         b"".join(
             name.encode() + b"\0" + hashlib.sha256(raw).digest()
@@ -353,7 +391,6 @@ def wheels(raw, stage, source, ca, proxy):
 
 
 def build(tmp, base, recipe, secrets, *, image=None):
-    # An empty client config also disables automatic Docker proxy injection.
     context = tmp / "context"
     context.mkdir(exist_ok=True)
     args = [
@@ -362,9 +399,30 @@ def build(tmp, base, recipe, secrets, *, image=None):
         "--progress=plain",
         "--pull=false",
         "--no-cache",
-        "--network=" + ("none" if image else "host"),
+        "--network=" + ("host" if "probe" in secrets else "none"),
     ]
+    env = {"PATH": os.environ["PATH"], "DOCKER_BUILDKIT": "1"}
+    if base.evidence:
+        # Keep the Docker context and credential helper, without implicit build proxies.
+        for key in (
+            "HOME",
+            "DOCKER_CONFIG",
+            "DOCKER_CONTEXT",
+            "DOCKER_HOST",
+            "DOCKER_TLS_VERIFY",
+            "DOCKER_CERT_PATH",
+        ):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        args += ["--platform", base.evidence["platform"], "--provenance=false"]
+        for name in ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy"):
+            for key in (name, name.upper()):
+                args += ["--build-arg", key + "="]
+    else:
+        env.update(HOME=str(tmp), DOCKER_CONFIG=str(tmp / "docker"))
     if image:
+        if base.evidence:
+            args.append("--load")
         args += ["-t", image]
     mounts = []
     for name, raw in secrets.items():
@@ -372,88 +430,126 @@ def build(tmp, base, recipe, secrets, *, image=None):
         path.write_bytes(raw)
         args += ["--secret", f"id={name},src={path}"]
         mounts.append(f"--mount=type=secret,id={name},required=true")
-    dockerfile = f"FROM {base}\n" + recipe.replace("MOUNTS", " ".join(mounts))
-    result = subprocess.run(
-        [*args, "-f", "-", str(context)],
-        cwd=tmp,
-        env={
-            "PATH": os.environ["PATH"],
-            "HOME": str(tmp),
-            "DOCKER_CONFIG": str(tmp / "docker"),
-            "DOCKER_BUILDKIT": "1",
-        },
-        input=dockerfile.encode(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        timeout=180 if image else 30,
-    )
-    if result.returncode:
-        raise RegistryError(
-            "BuildKit installation failed. Check the lock, base image and tool compatibility"
-            if image
-            else "Build container unavailable"
+    dockerfile = f"FROM {base.reference}\n" + recipe.replace("MOUNTS", " ".join(mounts))
+    try:
+        result = subprocess.run(
+            [*args, "-f", "-", str(context)],
+            cwd=tmp,
+            env=env,
+            input=dockerfile.encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            timeout=180 if image else 30,
         )
+    except (OSError, subprocess.SubprocessError):
+        raise RegistryError(
+            f"BuildKit unavailable for {base.name}. Check the active builder"
+        ) from None
+    if result.returncode:
+        raw = result.stdout.lower()
+        if any(
+            msg in raw for msg in (b"x509:", b"tls handshake", b"certificate verify")
+        ):
+            reason = "check builder TLS trust"
+        elif any(
+            msg in raw
+            for msg in (b"unauthorized", b"denied", b"401 ", b"403 ", b"forbidden")
+        ):
+            reason = "check Docker registry authorization"
+        elif (
+            b"failed to resolve" in raw
+            or b"load metadata" in raw
+            and b"process " not in raw
+        ):
+            reason = "check builder access to the pinned base and platform"
+        else:
+            reason = "check the pinned base, runtime and lock compatibility"
+        raise RegistryError(f"BuildKit failed for {base.name}: {reason}")
     return result.stdout
 
 
-def inspect_base(kind):
-    try:
-        info = json.loads(
-            subprocess.check_output(
-                ["docker", "image", "inspect", BASE[kind]],
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-            )
-        )[0]
-        return next(
-            ref
-            for ref in info["RepoDigests"]
-            if ref.split("@")[0] == BASE[kind].split(":")[0]
-        )
-    except (OSError, subprocess.SubprocessError, StopIteration):
-        raise RegistryError(
-            "Missing trusted base image. Preload " + BASE[kind]
-        ) from None
-
-
-def diagnose(path, repo, connect):
-    sources, ca, proxy = settings(path, repo)
-    names = list(sources)
-    urls = [value[0] for value in sources.values()]
+def diagnose(path, repo, connect, kinds=None):
+    sources, ca, proxy, mapping = settings(path, repo)
+    needed = set(sources).intersection(BASE) if kinds is None else set(kinds)
+    active = connect and not offline()
+    names = [k for k in sources if k in needed or k.startswith("@") and "npm" in needed]
+    if active:
+        needed.add("python")  # The package TLS probe runs registry.py.
+    refs = {k: base_images.resolve(k, mapping) for k in BASE if k in needed}
+    expected = base_images.platform() if mapping is not None else None
+    urls = [sources[name][0] for name in names]
     result = {
         "trust": "PEM" if ca else "system",
         "docker_pull": "untested",
         "base_images": {},
+        "bases": {},
         "host": ["untested"] * len(names),
         "build_container": ["untested"] * len(names),
+        "offline": offline(),
     }
-    for kind in BASE:
-        if kind in sources or kind == "python" and connect:
-            try:
-                inspect_base(kind)
-                result["base_images"][kind] = "cached"
-            except RegistryError:
-                result["base_images"][kind] = "missing"
-    if connect and not offline():
-        result["host"] = registry.probe_all(urls, ca, proxy)
+    bases = {}
+    for kind, ref in refs.items():
+        status = result["bases"][kind] = dict(
+            logical=BASE[kind],
+            mapped=mapping is not None,
+            platform=expected or "engine default",
+            digest="unverified",
+            builder="untested",
+        )
         try:
-            with TemporaryDirectory() as tmp:
-                output = build(
-                    Path(tmp),
-                    inspect_base("python"),
-                    "RUN MOUNTS python -I /run/secrets/client\n",
-                    {
-                        "probe": json.dumps([urls, proxy]).encode(),
-                        "ca": ca,
-                        "client": Path(registry.__file__).read_bytes(),
-                    },
+            base = inspect_base(kind, ref, expected)
+            bases[kind] = base
+            result["base_images"][kind] = "cached"
+            status["digest"] = (
+                "verified" if mapping is not None else "repository digest"
+            )
+            if mapping is not None:
+                status["approval"] = base.evidence["approval"]
+        except RegistryError as exc:
+            result["base_images"][kind] = "missing"
+            status["error"] = str(exc)
+        if kinds and kind in kinds and kind not in sources:
+            status["error"] = f"Configure the approved {kind} package registry"
+    if active and not any("error" in s for s in result["bases"].values()):
+        result["host"] = registry.probe_all(urls, ca, proxy)
+        for kind, base in bases.items():
+            if kind == "npm" and mapping is None:
+                continue
+            status = result["bases"][kind]
+            try:
+                with TemporaryDirectory() as tmp:
+                    if kind == "python":
+                        output = build(
+                            Path(tmp),
+                            base,
+                            "RUN MOUNTS python -I /run/secrets/client\n",
+                            {
+                                "probe": json.dumps([urls, proxy]).encode(),
+                                "ca": ca,
+                                "client": Path(registry.__file__).read_bytes(),
+                            },
+                        )
+                        result["build_container"] = json.loads(
+                            re.search(rb"FACTORY_PROBE=(\[.*?\])", output)[1]
+                        )
+                    else:
+                        build(Path(tmp), base, "RUN node --version\n", {})
+                    status["builder"] = "available"
+            except (
+                RegistryError,
+                subprocess.SubprocessError,
+                OSError,
+                TypeError,
+                ValueError,
+            ) as exc:
+                status["builder"] = "failed"
+                status["error"] = (
+                    str(exc)
+                    if isinstance(exc, RegistryError)
+                    else "Build probe unavailable"
                 )
-                result["build_container"] = json.loads(
-                    re.search(rb"FACTORY_PROBE=(\[.*?\])", output)[1]
-                )
-        except (RegistryError, subprocess.SubprocessError, OSError, TypeError):
-            result["build_container"] = ["build probe unavailable"] * len(names)
-    result["offline"] = offline()
+                if kind == "python":
+                    result["build_container"] = ["build probe unavailable"] * len(names)
     for key in ("host", "build_container"):
         safe_names = [
             name if not name.startswith("@") else f"scope-{i}"
@@ -475,12 +571,14 @@ def prepare(path, repo, cwd, tool, image):
         raise RegistryError("Offline mode. Load a previously prepared image")
     if not re.fullmatch(r"factory-deps:[a-z0-9][a-z0-9._-]{0,95}", image):
         raise RegistryError("Use a local factory-deps:NAME image")
-    sources, ca, proxy = settings(path, repo)
+    sources, ca, proxy, mapping = settings(path, repo)
     kind = "npm" if tool == "npm" else "python"
     if kind not in sources:
-        raise RegistryError("Missing approved registry")
+        raise RegistryError(f"Missing approved registry for {kind}")
+    if mapping is not None:
+        base_images.state_dir(repo)
     files = project_files(repo, cwd, kind)
-    base = inspect_base(kind)
+    base = inspect_base(kind, base_images.resolve(kind, mapping))
     with TemporaryDirectory() as folder:
         tmp = Path(folder)
         secrets = {"ca": ca}
@@ -546,7 +644,16 @@ npm --version >> /opt/factory/tools"""
                     + flags
                     + "\n/tmp/uv --version > /opt/factory/tools"
                 )
-        digest = fingerprint(files)
+        evidence = base.evidence
+        if evidence:
+            check = (
+                "python -I -c 'import sys; assert sys.version_info[:2] == (3, 12)'"
+                if kind == "python"
+                else """node -e 'process.exit(process.versions.node.split(".")[0] === "22" ? 0 : 1)'"""
+            )
+            command = check + "\n" + command
+        digest = fingerprint(files, evidence)
+        label = f"{kind}:mapped:{digest}" if evidence else f"{kind}:{digest}"
         recipe = f"""RUN MOUNTS --mount=type=bind,target=/stage --mount=type=tmpfs,target=/tmp <<'INSTALL'
 set -eu
 export HOME=/tmp/home
@@ -556,12 +663,12 @@ cd /tmp/project
 exec >/dev/null 2>&1
 {command}
 INSTALL
-LABEL {LABEL}={kind}:{digest}
+LABEL {LABEL}={label}
 """
         if kind == "python":
             recipe += "ENV PYTHONPATH=/opt/factory PYTHONDONTWRITEBYTECODE=1 PATH=/opt/factory/bin:$PATH HOME=/tmp\n"
         build(tmp, base, recipe, secrets, image=image)
-    receipt = metadata(image, kind, digest)
+    receipt = metadata(image, kind, files, base=base)
     versions = subprocess.check_output(
         [
             "docker",
@@ -589,32 +696,89 @@ LABEL {LABEL}={kind}:{digest}
         receipt["lifecycle"] = (
             "Skipped install scripts. Packages that require them are unsupported."
         )
+    if evidence:
+        record = base_images.receipt_path(repo, receipt["image_id"])
+        record.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write(
+            record,
+            dict(
+                profile=str(path.absolute()),
+                base=evidence,
+                image_id=receipt["image_id"],
+            ),
+        )
     return receipt
 
 
-def metadata(image, kind, digest):
+def metadata(image, kind, files, *, base=None, replay=False, approved=None, root=None):
     try:
-        info = json.loads(
-            subprocess.check_output(
-                ["docker", "image", "inspect", image],
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-            )
-        )[0]
-        if (info["Config"].get("Labels") or {}).get(LABEL) != kind + ":" + digest:
-            raise RegistryError("Dependency inputs changed. Run factory prepare again")
-        return dict(
-            inputs_sha256=digest,
-            image_id=info["Id"],
-            platform=info["Os"] + "/" + info["Architecture"],
+        info = base_images.inspect_image(image)
+        identity = info["Id"]
+        if image.startswith("sha256:") and image != identity:
+            raise RegistryError("Prepared image ID mismatch")
+        actual = info["Os"] + "/" + info["Architecture"]
+        label = (info["Config"].get("Labels") or {}).get(LABEL, "")
+        result = dict(
+            inputs_sha256=fingerprint(files), image_id=identity, platform=actual
         )
-    except (OSError, subprocess.SubprocessError):
+        if label.startswith(kind + ":mapped:"):
+            if base:
+                evidence = base.evidence
+                if tuple(info["RootFS"]["Layers"][: len(base.layers)]) != base.layers:
+                    raise RegistryError(
+                        "Prepared image does not match the inspected base layers"
+                    )
+            else:
+                record = json.loads(
+                    base_images.receipt_path(root, identity).read_bytes()
+                )
+                if record["image_id"] != identity:
+                    raise RegistryError("Prepared image evidence ID mismatch")
+                evidence = record["base"]
+                profile = Path(record["profile"])
+                if not replay and approved is None and profile.exists():
+                    _, mapping = operator(profile, root)
+                    approved = base_images.approval(base_images.resolve(kind, mapping))
+            if approved is not None and evidence["approval"] != approved:
+                raise RegistryError(
+                    f"Approved {BASE[kind]} pin changed. Run factory prepare again"
+                )
+            if (
+                evidence["logical"] != BASE[kind]
+                or evidence["platform"] != actual
+                or actual != base_images.platform()
+            ):
+                raise RegistryError(
+                    f"Wrong platform for {BASE[kind]}. Run factory prepare again"
+                )
+            expected = kind + ":mapped:" + fingerprint(files, evidence)
+            result["base"] = evidence
+        else:
+            if approved or base and base.evidence:
+                raise RegistryError(
+                    f"Missing mapped {BASE[kind]} evidence. Run factory prepare again"
+                )
+            expected = kind + ":" + result["inputs_sha256"]
+        if label != expected:
+            raise RegistryError("Dependency inputs changed. Run factory prepare again")
+        return result
+    except RegistryError:
+        raise
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        AttributeError,
+    ):
         raise RegistryError(
-            "Missing prepared image. Run factory prepare or load the pinned image"
+            "Missing prepared image or base evidence. Run factory prepare or load the pinned image and evidence"
         ) from None
 
 
-def validate(root, spec):
+def validate(root, spec, *, replay=False, bases=None):
     prepared = {}
     for job in spec.commands:
         if not job.dependencies:
@@ -627,7 +791,12 @@ def validate(root, spec):
                 if not isinstance(script, str) or not script.strip():
                     raise RegistryError("Missing declared npm script")
             prepared[job.name] = metadata(
-                job.image, job.dependencies, fingerprint(files)
+                job.image,
+                job.dependencies,
+                files,
+                replay=replay,
+                root=root,
+                approved=(bases or {}).get(job.dependencies, {}).get("approval"),
             )
         except RegistryError:
             raise

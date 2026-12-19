@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 from uuid import uuid4
 
-from .. import dependencies, verification
+from .. import base_images, dependencies, verification
 from ..models import Verification
 from ..verification import container_command, owned_container
 from ..verification import remove_container as remove_container
@@ -36,6 +36,7 @@ def fingerprint():
                 DRIVER.with_name("local.py"),
                 DRIVER.with_name("requirements.py"),
                 Path(dependencies.__file__),
+                Path(base_images.__file__),
             )
         )
     ).hexdigest()
@@ -239,7 +240,7 @@ def browser_check(spec, inputs, service=None):
         return result, files
 
 
-def verify_candidate(root, spec, tests, folder, image, *, hints=None):
+def verify_candidate(root, spec, tests, folder, image, *, hints=None, replay=False):
     """Use the same candidate checks for delivery, local verification and replay."""
     if isinstance(spec, Verification):
         suite = root.parent / "test_acceptance.py"
@@ -247,7 +248,7 @@ def verify_candidate(root, spec, tests, folder, image, *, hints=None):
         return verification.verify_candidate(root, spec, suite, image)
     start = time.monotonic()
     try:
-        return verify(root, spec, tests.parent, folder, hints=hints)
+        return verify(root, spec, tests.parent, folder, hints=hints, replay=replay)
     except ApplicationFailure as exc:
         return dict(
             status="failed",
@@ -260,12 +261,12 @@ def verify_candidate(root, spec, tests, folder, image, *, hints=None):
         )
 
 
-def verify(root, spec, inputs, folder, *, hints=None):
+def verify(root, spec, inputs, folder, *, hints=None, replay=False):
     started = time.monotonic()
     checks = []
     files = {}
     details = {}
-    if prepared := dependencies.validate(root, spec):
+    if prepared := dependencies.validate(root, spec, replay=replay):
         details["dependencies"] = prepared
 
     def add(name, code, start, required=True, **extra):
