@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "exporter.py",
-      "content": "import json\nimport sys\n\nrecords = json.load(sys.stdin)\nfor record in records:\n    record.pop(\"parent_id\", None)\nprint(json.dumps(records))\n"
+      "content": "import json\nimport sys\n\nrecords = json.load(sys.stdin)\nids = {record[\"span_id\"] for record in records}\nfor record in records:\n    if record.get(\"parent_id\") not in ids:\n        record.pop(\"parent_id\", None)\nprint(json.dumps(records))\n"
     }
   ]
 }

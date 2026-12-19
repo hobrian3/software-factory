@@ -259,3 +259,29 @@ def test_missing_image_blocks_generation(factory, delivery, monkeypatch):
     assert "Missing Docker image" in factory(*delivery, code=3)
     assert not report(factory).get("agent_calls")
     assert report(factory)["coverage"]["passed"] == 0
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    "transform",
+    [
+        "records.sort(key=lambda row: row['span_id'])",
+        "if len(records) > 1:\n    for row in records:\n        row.pop('parent_id', None)",
+    ],
+    ids=["sorted", "lost-same-trace-parent"],
+)
+def test_same_trace_regressions(factory, delivery, transform):
+    fixture = delivery[-1].parent / "fixtures/1.json"
+    proposal = json.loads(fixture.read_text())
+    proposal["files"][0]["content"] = (
+        "import json, sys\nrecords = json.load(sys.stdin)\n"
+        + transform
+        + "\nprint(json.dumps(records))\n"
+    )
+    fixture.write_text(json.dumps(proposal))
+    factory(*delivery, "--max-retries", "0", code=1)
+    rows = report(factory)["coverage"]["requirements"]
+    assert [(r["id"], r["candidate"]) for r in rows] == [
+        ("R1", "failed"),
+        ("R2", "passed"),
+    ]
