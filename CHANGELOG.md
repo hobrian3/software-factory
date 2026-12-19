@@ -2,6 +2,14 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.9.0 — Final image verification and persistent findings
+
+[Release notes](.github/releases/v0.9.0.md)
+
+- Verify a local service image under its declared user and replay startup and readiness observations offline.
+- Retrieve private failures across sessions, record external observations and link later checks without changing the original verdict.
+- Report temporary state locations and distinguish verified correction evidence from unverified associations.
+
 ## v0.8.1 — Docker cgroup v1 and v2 compatibility
 
 [Release notes](.github/releases/v0.8.1.md)
