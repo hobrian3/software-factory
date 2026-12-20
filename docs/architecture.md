@@ -89,7 +89,7 @@ Each live agent runs in a separate process outside the checkout and receives sel
 
 ## State and recovery
 
-SQLite is the source of truth for run status. One worker drains each state directory's queue and exits when idle. A blocked task releases the worker. After a crash, the next worker marks abandoned delivery runs as blocked and retries interrupted report publication.
+SQLite is the source of truth for run status. One coordinator holds the state directory's worker lock until the queue drains. By default tasks run serially. With [parallel execution](reference.md#parallel-execution), the coordinator identifies a repository by the device and inode of its Git common directory. It claims a queued report using the existing conditional SQLite write, commits and then launches a fresh Python process with its own connection and signal timers. A task releases its slot only after that process exits. Children inherit the worker lock and any installation reader lock so a surviving task still excludes competing workers and updates. After a crash, the next worker marks abandoned delivery runs as blocked and retries interrupted report publication.
 
 | State | Next step |
 | --- | --- |

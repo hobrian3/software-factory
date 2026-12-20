@@ -6,6 +6,8 @@ Write the change yourself, use Codex or GitHub Copilot directly, or delegate a t
 
 **[Verify your first Python change](docs/getting-started.md)** · [Try the credential-free demo](#run-the-demo) · [Troubleshooting](docs/reference.md#troubleshooting)
 
+Use `factory worker --jobs 2` to [drain queued tasks in parallel](docs/reference.md#parallel-execution) across independent repositories. The default remains serial.
+
 ## Prerequisites
 
 - **Host** — Python 3.12+ and Git with a committed target. The walkthrough uses Linux x86_64 and uv. Metadata discovery works without Docker.

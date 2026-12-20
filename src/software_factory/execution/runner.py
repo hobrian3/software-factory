@@ -333,7 +333,7 @@ def deliver(
                         raise RuntimeError("Missing passing requirement evidence")
                     if result["status"] == "failed":
                         failed.add(digest)
-                if "candidate_sha256" in report and report.get("repair_policy"):
+                if "candidate_sha256" in report and "exit_code" in result:
                     result["candidate_sha256"] = report["candidate_sha256"]
                 if warnings:
                     result["test_quality_flags"] = warnings

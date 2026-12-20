@@ -224,10 +224,19 @@ This example uses temporary state. For [durable findings and correction links](f
 | `factory review RUN_ID` | Request a new live advisory review of a verified patch. Delivery status stays unchanged. |
 | `factory replay RUN_ID` | Recheck the saved candidate and retained regression checks without a model. See [replay requirements](architecture.md#replay). |
 | `factory metrics` | Compare live, scripted, local verification, and replay outcomes. Check `by_agent` and `usage_samples` before comparing costs. |
-| `factory worker` | Drain the queue and exit. Worker success alone says nothing about a particular task. |
+| `factory worker` | Drain the queue serially and exit. Equivalent to `factory worker --jobs 1`. |
+| `factory worker --jobs 2` | Run up to two independent Git repositories concurrently in this state home. |
 | `factory resume RUN_ID` | Continue a blocked task after restoring prerequisites. |
 
 `run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Preserve the original commit, images, and provider configuration for recovery.
+
+### Parallel execution
+
+Submit each task with `factory run --queue-only` using the same private state directory. Then run `factory worker --jobs 2` in the foreground. Only 1 and 2 are supported. A second worker for that directory exits without claiming tasks. Different state homes are independent. Use one home for all work that needs coordination.
+
+The worker scans in submission order and skips busy repositories. For A1, A2 and B1, A1 and B1 can overlap while A2 waits for A1 to exit. Linked worktrees and aliases share a slot. Separate clones are independent. Each task keeps its own deadlines, repair budget, disposable workspace and container limits. Allow for two sets of resource demands and concurrent provider calls when selecting live agents.
+
+Completion lines can arrive out of order. Check each run with `factory status --json` or `factory inspect RUN_ID`. A successful worker exit only means the drain completed. Ctrl+C or SIGTERM stops new parallel claims and waits for dispatched tasks to finish. If the coordinator is killed, surviving children retain the locks. After they exit, restart the worker to recover interrupted claims. Inspect blocked runs before resuming. [Recovery details](architecture.md#state-and-recovery)
 
 | Command | Exit codes |
 | --- | --- |

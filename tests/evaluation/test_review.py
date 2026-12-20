@@ -1432,3 +1432,53 @@ baseline = "must_pass"
     replay = json.loads(factory("replay", r["run_id"]))
     assert replay["matches"] and replay["coverage"]["passed"] == 2
     assert replay["review_checks"][0]["status"] == "passed"
+
+
+@pytest.mark.docker
+def test_parallel_interrupted_authorized_dispatch(
+    factory, inputs, tmp_path, example, monkeypatch
+):
+    """Stop the actual child after a durable dispatch, before the repair returns."""
+    import os
+    import time
+
+    from software_factory.execution import worker
+
+    source = proof(factory, inputs, tmp_path, example)
+    save(inputs[1], 1, finding())
+    fifo = inputs[0][-1] / "2.json"
+    good = fifo.read_bytes()
+    fifo.unlink()
+    os.mkfifo(fifo)
+    queued = submit(
+        factory, inputs, "--queue-only", "--review-repair", binding(finding(), source)
+    )
+    key = queued["run_id"]
+    path = tmp_path / "state" / key / "report.json"
+    launch = worker.launch
+
+    def interrupt(out, run_id, locks):
+        proc = launch(out, run_id, locks)
+        try:
+            limit = time.monotonic() + 60
+            while time.monotonic() < limit:
+                assert proc.poll() is None
+                if json.loads(path.read_text()).get("repair_dispatch") == 2:
+                    return proc
+                time.sleep(0.05)
+            pytest.fail("No repair dispatch")
+        finally:
+            proc.terminate()
+
+    monkeypatch.setattr(worker, "launch", interrupt)
+    factory("worker", "--jobs", 2)
+    blocked = json.loads(factory("inspect", key))
+    assert blocked["status"] == "blocked" and blocked["repair_dispatch"] == 2
+    assert blocked["repair_budget"]["used"] == 0
+    fifo.unlink()
+    fifo.write_bytes(good)
+    assert "interrupted before candidate checkpoint" in factory("resume", key, code=3)
+    after = json.loads(factory("inspect", key))
+    assert len(after["agent_calls"]) == 2
+    for field in ("candidate_sha256", "attempts", "repair_budget", "reviews"):
+        assert after[field] == blocked[field]

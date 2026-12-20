@@ -79,7 +79,9 @@ def protect(ctx, *, notify=False):
     prefix = Path(sys.prefix)
     if (prefix / "uv-receipt.toml").is_file():
         try:
-            ctx.with_resource(distribution.tool_lock(prefix.parent, exclusive=False))
+            ctx.meta["installation_lock"] = ctx.with_resource(
+                distribution.tool_lock(prefix.parent, exclusive=False)
+            )
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
     if notify:
@@ -746,10 +748,19 @@ def resume(
 
 
 @app.command()
-def worker(out: Output = DEFAULT):
-    """Drain queued tasks in order and exit."""
+def worker(
+    ctx: typer.Context,
+    out: Output = DEFAULT,
+    jobs: Annotated[
+        int,
+        typer.Option(
+            min=1, max=2, help="Maximum simultaneous tasks in independent repositories."
+        ),
+    ] = 1,
+):
+    """Drain queued tasks and exit. One coordinator per state directory."""
     with closing(connect(out)) as db:
-        drain(out, db)
+        drain(out, db, jobs=jobs, installation_lock=ctx.meta.get("installation_lock"))
 
 
 @app.command()

@@ -1,13 +1,17 @@
 import fcntl
 import json
+import os
 import signal
 import sqlite3
 import subprocess
+import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
+from .. import verification, workspace
 from ..agents import LIVE_AGENTS, ScriptedAgent
-from ..artifacts import Run, now, publish, write
+from ..artifacts import Run, connect, now, publish, write
 from ..harness.config import error_message, parse, pin
 from ..models import Task
 from .repair import authorize
@@ -22,7 +26,8 @@ def expired(*_):
 def execute(run: Run):
     r = run.report
     run.active_since = time.monotonic() - r.get("execution_seconds", 0)
-    run.transition("running", started=now())
+    if r["status"] == "queued":
+        run.transition("running", started=now())
 
     def checkpoint(*_):
         # Reserve at most one second across a hard kill, even in a blocking call.
@@ -38,7 +43,7 @@ def execute(run: Run):
     previous = signal.signal(signal.SIGALRM, expired)
     try:
         if r.get("repair_policy"):
-            if r["execution_seconds"] >= r["run_timeout_seconds"]:
+            if r.get("execution_seconds", 0) >= r["run_timeout_seconds"]:
                 raise TimeoutError("Execution budget exhausted")
             signal.signal(signal.SIGALRM, checkpoint)
             checkpoint()
@@ -94,6 +99,9 @@ def drain(
     review_evidence=(),
     review_repair=(),
     max_review_repairs=None,
+    *,
+    jobs=1,
+    installation_lock=None,
 ):
     with (out / "worker.lock").open("a") as lock:
         try:
@@ -125,16 +133,7 @@ def drain(
         for (key,) in db.execute(
             "SELECT id FROM tasks WHERE status='running'"
         ).fetchall():
-            interrupted = Run.load(out, db, key)
-            report = interrupted.report
-            clock = interrupted.path / "active.json"
-            if report.get("repair_policy") and clock.exists():
-                report["execution_seconds"] = max(
-                    report.get("execution_seconds", 0), json.loads(clock.read_bytes())
-                )
-            interrupted.finish(
-                "blocked", failure_class="operator_required", error="Worker interrupted"
-            )
+            recover(Run.load(out, db, key))
         if resume_id:
             run = Run.load(out, db, resume_id)
             if run.report["status"] != "blocked":
@@ -161,9 +160,138 @@ def drain(
             if timeout is not None:
                 run.report["run_timeout_seconds"] = timeout
             run.transition("queued", resumes=run.report.get("resumes", 0) + 1)
+        if jobs > 1:
+            locks = (lock.fileno(),)
+            if installation_lock is not None:
+                locks += (installation_lock,)
+            return parallel(out, db, jobs, locks)
         while row := db.execute(
             "SELECT id FROM tasks WHERE status='queued' ORDER BY rowid LIMIT 1"
         ).fetchone():
             run = Run.load(out, db, row[0])
             execute(run)
             print(run.path.name, run.report["status"], flush=True)
+
+
+def recover(interrupted):
+    report = interrupted.report
+    clock = interrupted.path / "active.json"
+    if report.get("repair_policy") and clock.exists():
+        report["execution_seconds"] = max(
+            report.get("execution_seconds", 0), json.loads(clock.read_bytes())
+        )
+    interrupted.finish(
+        "blocked", failure_class="operator_required", error="Worker interrupted"
+    )
+
+
+def repository(repo):
+    # Linked worktrees share the same Git common directory, even via aliases.
+    common = workspace.git(
+        Path(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"
+    )
+    info = os.stat(common.removesuffix(b"\n"))
+    return info.st_dev, info.st_ino
+
+
+def child(out, key):
+    out = Path(out)
+    with closing(connect(out)) as db, verification.terminate_cleanly():
+        run = Run.load(out, db, key)
+        if run.report["status"] != "running":
+            raise RuntimeError("Task is no longer claimed")
+        try:
+            execute(run)
+        except KeyboardInterrupt:
+            # Unwind the task's cleanup handlers. The coordinator recovers the claim.
+            raise SystemExit(130) from None
+
+
+def launch(out, key, locks):
+    # Inherit both flock descriptors so a killed coordinator cannot admit
+    # another worker or an installer while children still run.
+    return subprocess.Popen(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; from software_factory.execution.worker import child; child(*sys.argv[1:])",
+            str(out),
+            key,
+        ],
+        pass_fds=locks,
+        start_new_session=True,
+    )
+
+
+def parallel(out, db, jobs, locks):
+    active = {}
+    stopped = None
+
+    def stop(signum, frame):
+        nonlocal stopped
+        stopped = signum
+
+    previous = {
+        sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)
+    }
+    try:
+        # Only skip rows while their repository owner remains active.
+        cursor = 0
+        while True:
+            for repo, (proc, key) in list(active.items()):
+                if proc.poll() is None:
+                    continue
+                del active[repo]
+                cursor = 0
+                publish(out, db, key)
+                run = Run.load(out, db, key)
+                if run.report["status"] == "running":
+                    recover(run)
+                print(key, run.report["status"], flush=True)
+
+            if not stopped and len(active) < jobs:
+                rows = db.execute(
+                    "SELECT rowid,id FROM tasks WHERE status='queued' AND rowid>? ORDER BY rowid",
+                    (cursor,),
+                ).fetchall()
+                for rowid, key in rows:
+                    cursor = rowid
+                    if stopped or len(active) == jobs:
+                        break
+                    run = Run.load(out, db, key)
+                    try:
+                        repo = repository(run.report["repo"])
+                    except (OSError, subprocess.SubprocessError):
+                        run.finish(
+                            "blocked",
+                            failure_class="operator_required",
+                            error="Cannot identify Git repository",
+                        )
+                        print(key, "blocked", flush=True)
+                        continue
+                    if repo in active or stopped:
+                        continue
+                    # Run.save compares the original SQLite report in a short transaction.
+                    run.transition("running", started=now())
+                    try:
+                        proc = launch(out, key, locks)
+                    except OSError:
+                        run.finish(
+                            "blocked",
+                            failure_class="operator_required",
+                            error="Cannot start task process",
+                        )
+                        print(key, "blocked", flush=True)
+                        continue
+                    active[repo] = proc, key
+            if not active:
+                break
+            time.sleep(0.05)
+    finally:
+        for proc, _ in active.values():
+            proc.wait()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if stopped:
+        raise SystemExit(128 + stopped)
