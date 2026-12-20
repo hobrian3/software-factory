@@ -83,7 +83,7 @@ def certificate(folder):
 
 
 @contextmanager
-def example(folder):
+def example(folder, *, nexus=False):
     certificate(folder)
     data = wheel()
     filename = "example_dep-1.0-py3-none-any.whl"
@@ -91,6 +91,11 @@ def example(folder):
         "/simple/example-dep/": f'<a href="{filename}">wheel</a>'.encode(),
         "/simple/example-dep/" + filename: data,
     }
+    if nexus:
+        content = {
+            "/repository/python/simple/example-dep/": f'<a href="../../packages/demo/{filename}">wheel</a>'.encode(),
+            "/repository/python/packages/demo/" + filename: data,
+        }
     tokens = {
         key: "TEST_ONLY_" + uuid.uuid4().hex for key in ("simple", "public", "team")
     }
@@ -103,7 +108,11 @@ def example(folder):
         def do_GET(self):
             requests.append(self.path)
             section = self.path.split("/")[1]
-            if self.path == "/redirect/":
+            if nexus and section == "repository":
+                section = "simple"
+            if self.path == "/redirect/" or self.path.startswith(
+                "/repository/python/packages/redirect/"
+            ):
                 self.send_response(302)
                 self.send_header("Location", "/forbidden/")
             elif self.path in ("/simple/", "/public/", "/team/"):
@@ -132,7 +141,7 @@ def example(folder):
         profile.write_text(f"""[trust]
 ca_bundle = "{folder}/ca.pem"
 [python]
-index = "{base}/simple/"
+index = "{base}{"/repository/python" if nexus else ""}/simple/"
 token_file = "{folder}/simple"
 [npm]
 registry = "{base}/public/"

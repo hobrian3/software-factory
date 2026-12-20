@@ -2,7 +2,10 @@ import hashlib
 import json
 import sqlite3
 import time
+from contextlib import closing
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 from uuid import uuid4
 
@@ -25,6 +28,37 @@ def connect(out: Path):
     )""")
     db.execute("CREATE TABLE IF NOT EXISTS pending_reports (id TEXT PRIMARY KEY)")
     return db
+
+
+@dataclass
+class Preparation:
+    stage: str = "startup"
+    started: float = field(default_factory=time.monotonic)
+
+    def save(self, out, repo, project_id, tool, outcome, reason):
+        elapsed = int((time.monotonic() - self.started) * 1000)
+        if not out.is_absolute() or out.resolve().is_relative_to(repo.resolve()):
+            raise ValueError("Keep private state outside the repository")
+        with closing(connect(out)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS preparations (
+                attempt_id TEXT PRIMARY KEY, timestamp TEXT, version TEXT,
+                project_id TEXT, tool TEXT, stage TEXT, outcome TEXT,
+                reason TEXT, elapsed_ms INTEGER
+            )""")
+            db.execute(
+                "INSERT INTO preparations VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    uuid4().hex,
+                    now(),
+                    version("software-factory"),
+                    project_id,
+                    tool,
+                    self.stage,
+                    outcome,
+                    reason,
+                    elapsed,
+                ),
+            )
 
 
 def publish(out, db, key):

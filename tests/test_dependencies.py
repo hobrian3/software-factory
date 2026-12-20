@@ -2,8 +2,11 @@ import gzip
 import json
 import runpy
 import socket
+import sqlite3
 import subprocess
+import sys
 import tarfile
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -220,6 +223,10 @@ def test_mixed_delivery_and_replay(factory, tmp_path, monkeypatch):
             outputs.append(result)
             assert json.loads(result)["tools"][tool]
             assert_clean_image(image, markers, tmp_path)
+        with closing(sqlite3.connect(tmp_path / "state/tasks.sqlite3")) as db:
+            assert db.execute(
+                "select tool from preparations where outcome='success' order by rowid"
+            ).fetchall() == [("pip",), ("uv",), ("npm",)]
         assert (
             "/public/one/-/pkg.tgz" in requests
             and "/team/@demo/two/-/pkg.tgz" in requests
@@ -545,3 +552,213 @@ def test_mapped_preparation_and_replay(lab, factory, tmp_path, monkeypatch):
             subprocess.run(
                 ["docker", "image", "rm", "--no-prune", tag], capture_output=True
             )
+
+
+def approve_packages(profile, directory="packages/"):
+    text = profile.read_text()
+    root = text.split('index = "')[1].split('simple/"')[0]
+    profile.write_text(
+        text.replace("[python]", f'[python]\nartifact_prefixes = ["{root}{directory}"]')
+    )
+    return root
+
+
+@pytest.mark.docker
+def test_nexus_preparation_history(tmp_path, monkeypatch):
+    home = tmp_path / "history"
+    monkeypatch.setenv("FACTORY_HOME", str(home))
+    with demo["example"](tmp_path, nexus=True) as (repo, profile, suffix, requests):
+
+        def prepare(tool, code):
+            result = subprocess.run(
+                [
+                    Path(sys.executable).with_name("factory"),
+                    "prepare",
+                    "--repo",
+                    repo,
+                    "--operator",
+                    profile,
+                    "--project",
+                    "backend",
+                    "--tool",
+                    tool,
+                    "--image",
+                    f"factory-deps:{tool}-{suffix}",
+                ],
+                capture_output=True,
+            )
+            assert result.returncode == code, result.stderr
+
+        prepare("pip", 2)
+        assert requests == ["/repository/python/simple/example-dep/"]
+        approve_packages(profile)
+        for tool in ("pip", "uv"):
+            image = f"factory-deps:{tool}-{suffix}"
+            try:
+                prepare(tool, 0)
+                assert requests[-1].startswith("/repository/python/packages/demo/")
+            finally:
+                subprocess.run(
+                    ["docker", "image", "rm", "--no-prune", image], capture_output=True
+                )
+    with closing(
+        sqlite3.connect((home / "tasks.sqlite3").as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        assert db.execute("select count(*) from tasks").fetchone() == (0,)
+        assert db.execute(
+            "select tool,stage,outcome,reason from preparations order by rowid"
+        ).fetchall() == [
+            ("pip", "wheel_download", "blocked", "artifact_path_not_approved"),
+            ("pip", "receipt", "success", "prepared"),
+            ("uv", "receipt", "success", "prepared"),
+        ]
+        assert db.execute(
+            "select count(distinct attempt_id) from preparations"
+        ).fetchone() == (3,)
+        rows = str(db.execute("select * from preparations").fetchall())
+        for marker in ("example_dep", "TEST_ONLY_", str(repo), "https://", "127.0.0.1"):
+            assert marker not in rows
+
+
+def test_artifact_boundaries(tmp_path, monkeypatch):
+    with demo["example"](tmp_path, nexus=True) as (repo, profile, _, requests):
+        original = profile.read_text()
+        root = approve_packages(profile)
+        sources, ca, proxy, _ = deps.settings(profile, repo)
+        source = sources["python"]
+        for bad in (
+            root,
+            root.replace("/python/", "/other/") + "packages/",
+            root.replace("127.0.0.1", "localhost") + "packages/",
+            root + "packages",
+            root + "%2e%2e/",
+        ):
+            profile.write_text(
+                original.replace("[python]", f'[python]\nartifact_prefixes = ["{bad}"]')
+            )
+            with pytest.raises(registry.RegistryError):
+                deps.settings(profile, repo)
+        raw = (repo / "backend/requirements.lock").read_bytes()
+        with pytest.raises(registry.RegistryError, match="hashes"):
+            deps.wheels(b"example-dep==1.0", tmp_path, source, ca, proxy)
+        assert not requests
+        with pytest.raises(registry.RegistryError, match="mismatch"):
+            deps.wheels(
+                raw.split(b":")[0] + b":" + b"0" * 64, tmp_path, source, ca, proxy
+            )
+        requests.clear()
+
+        def page(base, url, *args):
+            if url.endswith("/example-dep/"):
+                return f'<a href="{_destination}example_dep-1.0-py3-none-any.whl">wheel</a>'.encode()
+            return registry.fetch(base, url, *args)
+
+        monkeypatch.setattr(deps, "fetch", page)
+        for _destination in (
+            "../../packages-other/",
+            "../../packages/%2e%2e/",
+            "../../packages/demo%2f",
+            "../../../other/packages/",
+            root.replace("127.0.0.1", "localhost") + "packages/",
+        ):
+            with pytest.raises(registry.RegistryError):
+                deps.wheels(raw, tmp_path, source, ca, proxy)
+        assert not requests
+        _destination = "../../packages/redirect/"
+        with pytest.raises(registry.RegistryError, match="redirect"):
+            deps.wheels(raw, tmp_path, source, ca, proxy)
+        assert len(requests) == 1 and "/forbidden/" not in requests
+        with pytest.raises(registry.RegistryError, match="private operator"):
+            deps.reject_override({"python": {"artifact_prefixes": [root]}}, "python")
+
+
+def test_prepare_history_isolated_and_storage_error(
+    lab, factory, monkeypatch, tmp_path
+):
+    repo, profile, _, requests = lab
+    args = (
+        "prepare",
+        "--repo",
+        repo,
+        "--operator",
+        profile,
+        "--project",
+        "frontend",
+        "--tool",
+        "npm",
+    )
+    monkeypatch.setenv("FACTORY_OFFLINE", "1")
+    for home in (tmp_path / "state", tmp_path / "other"):
+        monkeypatch.setenv("FACTORY_HOME", str(home))
+        assert "Offline mode" in factory(*args, code=2)
+        with closing(sqlite3.connect(home / "tasks.sqlite3")) as db:
+            assert db.execute(
+                "select tool,outcome,reason from preparations"
+            ).fetchall() == [("npm", "blocked", "offline")]
+    monkeypatch.setenv("FACTORY_HOME", str(profile))
+    output = factory(*args, code=2)
+    assert "Offline mode" in output and "history unavailable" in output
+    assert not requests
+
+
+def test_failed_preparation_once(lab, factory, monkeypatch, tmp_path):
+    repo, profile, _, _ = lab
+    monkeypatch.setattr(deps, "inspect_base", lambda *_: None)
+    monkeypatch.setattr(deps, "fetch", lambda *_: b"PRIVATE_PAYLOAD")
+    assert "mismatch" in factory(
+        "prepare",
+        "--repo",
+        repo,
+        "--operator",
+        profile,
+        "--project",
+        "frontend",
+        "--tool",
+        "npm",
+        code=2,
+    )
+    with closing(sqlite3.connect(tmp_path / "state/tasks.sqlite3")) as db:
+        assert db.execute(
+            "select tool,stage,outcome,reason from preparations"
+        ).fetchall() == [("npm", "tarball_download", "failed", "hash_mismatch")]
+        assert "PRIVATE_PAYLOAD" not in str(
+            db.execute("select * from preparations").fetchall()
+        )
+
+
+@pytest.mark.parametrize("tool", ["pip", "uv"])
+def test_python_lock_before_download(lab, factory, tmp_path, monkeypatch, tool):
+    repo, profile, _, requests = lab
+    monkeypatch.setattr(deps, "inspect_base", lambda *_: None)
+    args = (
+        "prepare",
+        "--repo",
+        repo,
+        "--operator",
+        profile,
+        "--project",
+        "backend",
+        "--tool",
+        tool,
+    )
+    lock = repo / "backend/requirements.lock"
+    valid = lock.read_bytes()
+    lock.write_text("example-dep==1.0\n")
+    assert "SHA-256" in factory(*args, code=2)
+    assert not requests
+    lock.write_bytes(valid)
+    (tmp_path / "simple").write_text("SYNTHETIC_DENIED")
+    assert "access denied" in factory(*args, code=2)
+    assert requests == ["/simple/example-dep/"]
+    with closing(
+        sqlite3.connect(
+            (tmp_path / "state/tasks.sqlite3").as_uri() + "?mode=ro", uri=True
+        )
+    ) as db:
+        assert db.execute("SELECT count(*) FROM tasks").fetchone() == (0,)
+        assert db.execute(
+            "SELECT tool,stage,outcome,reason FROM preparations ORDER BY rowid"
+        ).fetchall() == [
+            (tool, "lock", "blocked", "lock_rejected"),
+            (tool, "wheel_download", "blocked", "wheel_download_rejected"),
+        ]

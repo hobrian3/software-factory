@@ -13,6 +13,10 @@ from urllib.parse import unquote, urlsplit
 class RegistryError(ValueError):
     """Only fixed, non-sensitive diagnostics may cross the CLI boundary."""
 
+    def __init__(self, message, *, reason=None):
+        super().__init__(message)
+        self.reason = reason
+
 
 def endpoint(url):
     try:
