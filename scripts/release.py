@@ -157,6 +157,9 @@ def check_dist(directory, version, *, offline=False):
         "software_factory/ui/" + name
         for name in (
             "index.html",
+            "pair.html",
+            "pair.css",
+            "pair.js",
             "style.css",
             "app.js",
             "verify.js",

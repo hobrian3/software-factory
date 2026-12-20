@@ -14,6 +14,8 @@ docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
 sh examples/python/build-image.sh
 ```
 
+The installation includes the [loopback dashboard](reference.md#local-dashboard) and its optional [LAN server](reference.md#lan-viewing). Offline bundles include the HTTPS server dependencies. No Node runtime or separate web installation is needed.
+
 The build uses Factory's lockfile to install pytest, Ruff and their dependencies in `software-factory-python:local`. The shipping example uses only the Python standard library. Your project's host virtual environment is invisible to the container. For extra libraries, follow the [src-layout invoice project](../examples/invoices/README.md) to build a locked image and select it in a versioned profile. Never mount credentials or run an untrusted setup script on the host.
 
 ## 2. Start with a committed repository

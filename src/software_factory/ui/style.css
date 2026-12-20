@@ -783,3 +783,17 @@ main > code {
     min-width: 96px;
   }
 }
+#lan {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  padding: 5px 4%;
+  background: var(--tint);
+  color: var(--blue);
+}
+#lan button {
+  margin-left: auto;
+  min-height: 36px;
+  padding: 0 10px;
+}

@@ -1104,13 +1104,25 @@ def doctor(
 @app.command()
 def ui(
     out: Output = DEFAULT,
-    port: Annotated[int, typer.Option(min=0, max=65535)] = 0,
+    port: Annotated[int | None, typer.Option(min=0, max=65535)] = None,
+    lan: Annotated[
+        bool,
+        typer.Option(
+            "--lan",
+            help="Use the private HTTPS profile and interactive browser pairing.",
+        ),
+    ] = False,
     run: str | None = None,
 ):
-    """View private Factory history on loopback. Stop with Ctrl+C."""
+    """View private history on loopback by default. Stop with Ctrl+C."""
     from .ui import serve
 
     try:
-        serve(out, port, run)
+        if lan:
+            from .ui.lan import share
+
+            share(out, port, run)
+        else:
+            serve(out, port or 0, run)
     except (OSError, ValueError) as exc:
         raise typer.BadParameter(str(exc)) from None

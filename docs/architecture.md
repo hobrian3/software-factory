@@ -158,7 +158,9 @@ verification evidence, project configuration or provider settings.
 
 ## Read-only dashboard
 
-The [local dashboard](reference.md#local-dashboard) uses a separate SQLite connection in read-only mode for each snapshot. It never calls the scheduler, a provider or the updater. Fixed routes serve bundled assets and allowlisted projections. Data requests require the session bearer, the exact local host and same-origin browser context. No user-selected filenames or SQL are accepted.
+The [local dashboard](reference.md#local-dashboard) uses a separate SQLite connection in read-only mode for each snapshot. It never calls the scheduler, a provider or the updater. Fixed routes serve bundled assets and allowlisted projections. Loopback data requests require the session bearer, the exact local host and same-origin browser context. No user-selected filenames or SQL are accepted.
+
+[LAN viewing](reference.md#lan-viewing) uses a separate Uvicorn HTTPS listener. The operator profile selects one IPv4 address. The actual peer, host, browser origin and in-memory session gate the same projections. A single event loop consumes challenges and handles revocation. SQLite snapshots run off the event loop and access is rechecked before returning data. Only pairing and session management change viewer memory. Digest-bound change counts replace diffs on the server.
 
 The viewer uses the selected home and run ID, attempt number and dispatch or review ID as identity boundaries. New proposals record an invocation UUID and timestamps. A saved attempt retains its checked scope and candidate hash when available. A provider activity event in the existing JSONL stream requires an invocation, attempt, event ID and owning agent ID. The viewer scopes child and call IDs to that invocation. Tool arguments and output are excluded. A cursor binds the byte offset to the run, file identity and first record. Polling resumes at complete lines and reopens retained history after replacement. A fresh viewer reconstructs the view from the retained files.
 

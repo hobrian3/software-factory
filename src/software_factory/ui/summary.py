@@ -121,6 +121,35 @@ def patch(root, a):
         return {"notice": "Sensitive or unsupported patch hidden."}
 
 
+def changes(root, a):
+    # Only counts cross the LAN boundary. No filenames, source or patch notices from disk.
+    try:
+        data = artifact(
+            root, f"attempts/{a['number']:03d}/change.patch", a.get("patch_sha256")
+        )
+    except (OSError, ValueError, KeyError):
+        return {"notice": "Change counts unavailable."}
+    if (
+        not data
+        or b"GIT binary patch" in data
+        or b"Binary files " in data
+        or b"\0" in data
+    ):
+        return {"notice": "Change counts unavailable."}
+    files = added = removed = 0
+    hunk = False
+    for line in data.splitlines():
+        if line.startswith(b"diff --git "):
+            files += 1
+            hunk = False
+        elif line.startswith(b"@@ "):
+            hunk = True
+        elif hunk:
+            added += line.startswith(b"+")
+            removed += line.startswith(b"-")
+    return dict(files=files, added=added, removed=removed)
+
+
 def identity(r):
     repo = r.get("repo", "")
     return dict(
@@ -210,7 +239,7 @@ def blocker(r):
     return label(r.get("failure_class") or r.get("category"), None)
 
 
-def detail(db, out, key, selected):
+def detail(db, out, key, selected, *, remote=False):
     from .activity import boundaries
     from .verification import verification
 
@@ -289,7 +318,7 @@ def detail(db, out, key, selected):
         selected=n,
         candidate=digest(candidate),
         patch_id=digest(a.get("patch_sha256")),
-        patch=patch(root, a),
+        patch=changes(root, a) if remote else patch(root, a),
         scope=label(a.get("scope"), "No explicit scope result"),
         findings=findings(db, r, n),
         reason=blocker(r),

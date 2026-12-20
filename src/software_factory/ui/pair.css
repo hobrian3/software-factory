@@ -1,0 +1,120 @@
+:root {
+  font:
+    16px/1.55 system-ui,
+    sans-serif;
+  --page: #f3f6fa;
+  --surface: white;
+  --ink: #162239;
+  --mute: #516176;
+  --line: #d4dce7;
+  --error: #ab2041;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0c1421;
+    --surface: #151f31;
+    --ink: #f0f5ff;
+    --mute: #b4c3da;
+    --line: #3c4a61;
+    --error: #ffaabc;
+  }
+}
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+}
+main {
+  max-width: 350px;
+  margin: 16px;
+  padding: clamp(22px, 6vw, 36px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px #14254908;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+}
+svg {
+  width: 30px;
+}
+span {
+  margin-left: auto;
+  letter-spacing: 0.07em;
+  font-size: 12px;
+  color: #135d50;
+  background: #ccf7e8;
+  padding: 3px 9px;
+  border-radius: 5px;
+}
+h1 {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+  margin: 30px 0 6px;
+}
+p,
+footer {
+  font-size: 15px;
+  color: var(--mute);
+  margin: 0;
+}
+code {
+  color: var(--ink);
+  background: var(--page);
+  padding: 2px 5px;
+}
+label {
+  display: block;
+  margin: 24px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+input,
+button {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  text-align: center;
+  padding: 12px;
+}
+input {
+  font: 22px monospace;
+  letter-spacing: 0.1em;
+  color: inherit;
+  background: var(--page);
+}
+button {
+  margin-top: 14px;
+  background: #2758be;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+}
+button:hover {
+  background: #1846a3;
+}
+:focus-visible {
+  outline: 3px solid #719df8;
+  outline-offset: 3px;
+}
+[role="alert"]:not(:empty) {
+  margin-top: 10px;
+  color: var(--error);
+}
+footer {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}

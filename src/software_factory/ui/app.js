@@ -45,7 +45,10 @@ const badge = (s) =>
 const empty = (s) => '<p class="empty">' + esc(s) + "</p>";
 const attr = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
 const [secret, initial] = location.hash.slice(1).split("/");
-if (secret && secret !== "main") {
+const lan = location.protocol === "https:";
+if (lan && document.body.dataset.initial && !location.search)
+  history.replaceState(null, "", "?run=" + encodeURIComponent(document.body.dataset.initial));
+if (!lan && secret && secret !== "main") {
   sessionStorage.auth = secret;
   history.replaceState(null, "", initial ? "?run=" + encodeURIComponent(initial) : "/");
 }
@@ -206,32 +209,43 @@ function summary(r) {
       : "") +
     (!r.selected
       ? ""
-      : "<h2>Saved patch</h2>" +
-        (p.notice
-          ? empty(p.notice)
-          : '<div class="panel"><div class="line">' +
-            icon("repo") +
-            p.files.map(esc).join(", ") +
-            '</div><pre tabindex="0" aria-label="Saved Git diff">' +
-            p.text
-              .trimEnd()
-              .split("\n")
-              .map(
-                (t) =>
-                  '<span class="' +
-                  (t.startsWith("+")
-                    ? "add"
-                    : t.startsWith("-")
-                      ? "del"
-                      : t.startsWith("@@")
-                        ? "hunk"
-                        : "") +
-                  '">' +
-                  esc(t) +
-                  "</span>",
-              )
-              .join("") +
-            "</pre></div>"))
+      : lan
+        ? "<h2>Changes</h2>" +
+          empty(
+            p.notice ||
+              p.files +
+                (p.files === 1 ? " file · +" : " files · +") +
+                p.added +
+                " −" +
+                p.removed +
+                " lines · Open locally for the saved diff.",
+          )
+        : "<h2>Saved patch</h2>" +
+          (p.notice
+            ? empty(p.notice)
+            : '<div class="panel"><div class="line">' +
+              icon("repo") +
+              p.files.map(esc).join(", ") +
+              '</div><pre tabindex="0" aria-label="Saved Git diff">' +
+              p.text
+                .trimEnd()
+                .split("\n")
+                .map(
+                  (t) =>
+                    '<span class="' +
+                    (t.startsWith("+")
+                      ? "add"
+                      : t.startsWith("-")
+                        ? "del"
+                        : t.startsWith("@@")
+                          ? "hunk"
+                          : "") +
+                    '">' +
+                    esc(t) +
+                    "</span>",
+                )
+                .join("") +
+              "</pre></div>"))
   );
 }
 const tabs = {
@@ -323,9 +337,10 @@ function detail(r) {
 }
 let snapshot;
 async function api(path) {
-  const headers = { Authorization: "Bearer " + sessionStorage.auth };
-  if (snapshot?.path === path) headers["If-None-Match"] = snapshot.etag;
+  const headers = lan ? {} : { Authorization: "Bearer " + sessionStorage.auth };
+  if (!lan && snapshot?.path === path) headers["If-None-Match"] = snapshot.etag;
   const response = await fetch("/api/" + path, { headers, signal: AbortSignal.timeout(8000) });
+  if (lan && [401, 403].includes(response.status)) leave();
   if (response.status === 304) return snapshot.data;
   if (!response.ok)
     throw Error(
@@ -336,7 +351,8 @@ async function api(path) {
           : "State temporarily unavailable.",
     );
   const data = await response.json();
-  if (!path.includes("/events?")) snapshot = { path, data, etag: response.headers.get("etag") };
+  if (!lan && !path.includes("/events?"))
+    snapshot = { path, data, etag: response.headers.get("etag") };
   return data;
 }
 const view = Object.hasOwn(pages, url().get("view")) ? url().get("view") : "runs";
@@ -422,7 +438,66 @@ function render(html) {
   if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
   if (top) scrollTo(0, top);
 }
+
+let timer,
+  loading = false,
+  again = false;
+function leave() {
+  document.documentElement.hidden = true;
+  document.body.replaceChildren();
+  location.replace("/");
+}
+async function session(path) {
+  const response = await fetch("/" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (response.status === 401 || response.status === 403) return leave();
+  if (!response.ok) throw Error();
+}
+if (lan) {
+  $("header").insertAdjacentHTML(
+    "afterend",
+    '<div id="lan"><strong>LAN</strong><span id="updated">Waiting for update</span><button>Sign out</button></div>',
+  );
+  $("#lan button").onclick = async () => {
+    try {
+      await session("signout");
+      leave();
+    } catch {
+      $("#issue").hidden = false;
+      $("#issue").textContent = "Sign-out unconfirmed. Retry or revoke access in the terminal.";
+    }
+  };
+  let last = 0;
+  function active(e) {
+    if (e.isTrusted && !document.hidden && Date.now() - last >= 30000) {
+      last = Date.now();
+      session("active").catch(() => {
+        last = 0;
+      });
+    }
+  }
+  for (const event of ["pointerdown", "keydown", "wheel", "touchstart"])
+    addEventListener(event, active, { passive: true });
+  addEventListener("pagehide", () => (document.documentElement.hidden = true));
+  addEventListener("pageshow", (e) => {
+    if (e.persisted) load();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) document.documentElement.hidden = true;
+    else load();
+  });
+}
 async function load() {
+  clearTimeout(timer);
+  if (lan && document.hidden) return;
+  if (loading) {
+    again = true;
+    return;
+  }
+  loading = true;
   try {
     const r = await api(id ? encodeURIComponent(id) + "?attempt=" + selected : "runs?" + url());
     if (id) {
@@ -434,12 +509,20 @@ async function load() {
       }
       await activity(r);
     }
+    if (lan && !document.hidden && !again) {
+      document.documentElement.hidden = false;
+      $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
+    }
     render(id ? detail(r) : historyView(r, view));
     if ($("#connection").textContent !== "Connected") $("#connection").textContent = "Connected";
     $("#connection").classList.remove("lost");
     $("#issue").hidden = true;
     $("#connection").title = "Polling local state every two seconds";
   } catch (e) {
+    if (lan && document.documentElement.hidden && !document.hidden && !again) {
+      location.reload();
+      return;
+    }
     $("#connection").textContent = "Disconnected";
     $("#connection").classList.add("lost");
     $("#issue").hidden = false;
@@ -447,7 +530,9 @@ async function load() {
     $("#connection").title = e.message;
     if (!previous) main.innerHTML = empty(e.message);
   } finally {
-    setTimeout(load, 2000);
+    loading = false;
+    timer = setTimeout(load, again ? 0 : 2000);
+    again = false;
   }
 }
 load();

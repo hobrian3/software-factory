@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Pair browser · Software Factory</title>
+    <link rel="stylesheet" href="/pair.css" />
+    <script defer src="/pair.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg aria-hidden="true" viewBox="0 0 32 32">
+          <path fill="#8ce6cc" d="M2 9 16 2l14 7-14 7z" />
+          <path fill="#50bcae" d="m2 13 14 7 14-7v5l-14 7-14-7z" />
+          <path fill="#87a8ff" d="m2 22 14 7 14-7v4l-14 7-14-7z" />
+        </svg>
+        Software Factory <span>LAN</span>
+      </header>
+      <h1>Pair this browser</h1>
+      <p>Type <code>pair</code> in the Factory terminal. Enter the code here within two minutes.</p>
+      <form autocomplete="off">
+        <label for="code">One-time code</label>
+        <input
+          id="code"
+          inputmode="numeric"
+          required
+          maxlength="11"
+          pattern="[0-9]{5} ?[0-9]{5}"
+          placeholder="00000 00000"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button>Open dashboard</button>
+        <p role="alert"></p>
+      </form>
+      <footer>
+        Read-only access to all repositories in this Factory state home. Source changes stay on the
+        host.
+      </footer>
+    </main>
+  </body>
+</html>

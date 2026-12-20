@@ -18,6 +18,31 @@ For a temporary **scripted** demonstration from a checkout with dependencies cac
 
 If disconnected, check the terminal and reopen the current session link after a restart. Polling resumes automatically during a temporary interruption. For empty history, check the selected home, filters, permissions and retention. A missing database is never created. For incomplete history, check whether files were removed, rotated, too large or malformed. Treat even screened diffs as private source. Pattern matching cannot recognize every confidential value.
 
+## LAN viewing
+
+Plain `factory ui` always stays on loopback. To share the read-only view, choose one assigned private IPv4 address and a trusted subnet. Anyone on that subnet can see the pairing page. Pairing grants access to **all repositories** in the selected Factory state home, including names, checks and findings. Choose a separate home if needed. Source diffs stay local. The LAN view shows change counts and candidate identity. It never serves artifacts.
+
+Use an approved server certificate chain and its matching, unencrypted PEM key. Protect the key and profile with owner-only permissions outside projects and shared directories. Each device must already trust the issuer, such as an authorized private CA. Never bypass a warning or transfer a server or CA signing key. Set up a dedicated hostname that resolves to the selected address on the phone, or omit `hostname` to use the IP. The certificate needs the corresponding DNS or IP subject alternative name. This example creates no DNS records.
+
+Create `~/.config/software-factory/lan.toml` (under `$XDG_CONFIG_HOME/software-factory/` when set). Replace these examples.
+
+```toml
+[ui.lan]
+bind = "192.168.1.42"
+allowed_subnet = "192.168.1.0/24"
+hostname = "factory.home.arpa"
+port = 8765
+cert_file = "/absolute/private/path/server-chain.pem"
+key_file = "/absolute/private/path/server-key.pem"
+```
+
+1. Run `factory ui --lan` in a foreground terminal. Use `factory ui --lan --port 8765` for a temporary port override. Open the printed link, here `https://factory.home.arpa:8765`. For a synthetic demonstration from the checkout with **the same access controls**, run `uv run --offline python examples/dashboard.py --lan`.
+2. Type `pair` in the terminal. Enter the ten digits on the HTTPS page. The code expires after two minutes, five incorrect guesses, successful use or replacement. Attempts are limited to five per source and thirty total per minute. A second browser needs a fresh code. On a phone using SSH, switch between terminal and browser. Optional `qr` displays only the page URL when the system has libqrencode and a wide enough terminal.
+3. Use `sessions`, then `revoke browser-1` or `revoke all`. Browsers can sign out. Sessions expire after 30 minutes without interaction or eight hours total. Background polling cannot extend them. Revocation takes effect on the next request. Close disconnected tabs to remove a stale view.
+4. Ctrl+C invalidates all sessions and ends viewing. Workers continue. An SSH disconnect can stop the foreground viewer.
+
+For connection trouble check the assigned address after network changes, client DNS, certificate dates and issuer chain, Wi-Fi client isolation, selected subnet and permitted port. An SSH connection alone does not establish reachability. Use direct HTTPS on an approved LAN. Avoid proxies, port forwarding and public exposure. Factory makes no firewall, DNS or trust changes.
+
 ## Workstation checks
 
 Run these before installing from this checkout. They read local settings and contact the selected Docker daemon. The Python lookup disables downloads.
@@ -37,7 +62,7 @@ Expect a Python path, a reachable local server, `os=linux`, `cgroup=1` or `cgrou
 
 | Where | Requirements |
 | --- | --- |
-| CLI host | Python 3.12+ for a standard install, POSIX file locking and process signals, Git and a committed target for project commands. Installation supplies Typer 0.16+, Pydantic 2.10+ and pytest 8+. The checkout walkthrough and offline installer use uv. Git needs a commit identity to create the sample. |
+| CLI host | Python 3.12+ for a standard install, POSIX file locking and process signals, Git and a committed target for project commands. Installation supplies Typer 0.16+, Pydantic 2.10+ pytest 8+ and Uvicorn with h11. The checkout walkthrough and offline installer use uv. Git needs a commit identity to create the sample. |
 | Verification host | Docker CLI on PATH, access to a local Linux Docker daemon and writable temporary space. Keep private run state outside the repository. The daemon must be able to bind-mount the temporary checkout read-only. |
 | Check image | Cache each profile image for the engine architecture. Include the runtime, tools and project dependencies. Source checks run as UID 65534 with read-only source, writable temporary storage and no external network. Host packages are unavailable. |
 | Optional features | [Live agents](#live-agents) need the selected CLI and authentication. [Browser checks](#browser-checks) need the browser image. [Managed preparation](managed-dependencies.md) needs BuildKit and the selected base images. [Final-image checks](final-image.md) use the deployed numeric UID and a separate trusted probe. Ordinary verification needs no model account or host Node installation. |

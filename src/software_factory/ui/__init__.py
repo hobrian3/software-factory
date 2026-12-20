@@ -23,7 +23,7 @@ ASSETS = {
 }
 
 
-def read(out, path, query):
+def read(out, path, query, *, remote=False):
     file = out / "tasks.sqlite3"
     if file.is_symlink():
         raise ValueError
@@ -46,7 +46,7 @@ def read(out, path, query):
         ):
             return page(out / path[:-7], query.get("cursor", ""))
         if KEY.fullmatch(path):
-            return detail(db, out, path, int(query.get("attempt", "0")))
+            return detail(db, out, path, int(query.get("attempt", "0")), remote=remote)
         raise ValueError
 
 

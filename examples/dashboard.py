@@ -1,5 +1,6 @@
 """Scripted visibility examples in an ephemeral, isolated Factory home."""
 
+import argparse
 import hashlib
 import json
 import tempfile
@@ -238,6 +239,19 @@ def populate(out, count=60):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--lan", action="store_true", help="Use the private LAN profile"
+    )
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         populate(Path(directory))
-        serve(Path(directory), 0, None)
+        if args.lan:
+            from software_factory.ui.lan import share
+
+            try:
+                share(Path(directory), None, None)
+            except (ValueError, OSError) as exc:
+                parser.error(str(exc))
+        else:
+            serve(Path(directory), 0, None)

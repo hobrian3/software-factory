@@ -2,11 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
-## v0.10.0 — Local run dashboard
+## v0.10.0 — Run dashboard and optional LAN viewing
 
 [Release notes](.github/releases/v0.10.0.md)
 
 - Inspect recorded delivery decisions, saved patches, checks, activity and preparations locally.
+- Pair browsers over operator-enabled HTTPS. Default viewing stays on loopback.
 
 ## v0.9.2 — Managed Python preparation
 
