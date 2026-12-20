@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import typer
 
-from . import dependencies, distribution, findings, updates
+from . import dependencies, distribution, findings, notifications, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Preparation, Run, connect, now, write
@@ -82,7 +82,7 @@ def protect(ctx, *, notify=False):
             ctx.with_resource(distribution.tool_lock(prefix.parent, exclusive=False))
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
-    if notify and (ctx.invoked_subcommand or ctx.info_name) != "ui":
+    if notify and (ctx.invoked_subcommand or ctx.info_name) not in ("ui", "notify"):
         updates.notify()
 
 
@@ -270,6 +270,8 @@ def run(
             record = Run(out, db)
             if repairs:
                 record.report["repair_policy"] = repairs
+            if not demo:
+                notifications.enroll(record, repo)
             record.enqueue(
                 task_data,
                 policy,
@@ -1126,3 +1128,55 @@ def ui(
             serve(out, port or 0, run)
     except (OSError, ValueError) as exc:
         raise typer.BadParameter(str(exc)) from None
+
+
+notify_app = typer.Typer(
+    help="Preview and deliver opted-in results independently of the viewer."
+)
+app.add_typer(notify_app, name="notify")
+
+
+@notify_app.command("preview")
+def notify_preview(
+    run_id: str, provider: Literal["slack", "teams"] = "slack", out: Output = DEFAULT
+):
+    """Render a local example without contacting any endpoint."""
+    try:
+        typer.echo(
+            json.dumps(
+                notifications.preview(out, run_id, provider),
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    except Exception:
+        raise typer.BadParameter(
+            "Select a retained delivery decision with readable evidence"
+        ) from None
+
+
+@notify_app.command("status")
+def notify_status(out: Output = DEFAULT):
+    """List the latest 100 delivery receipts and validate operator routes."""
+    typer.echo(json.dumps(notifications.status(out), indent=2))
+    try:
+        notifications.routes(strict=True)
+    except Exception:
+        raise typer.BadParameter(
+            "Invalid notifications.toml, permissions, authentication, endpoint or CA. Only webhook authentication is supported."
+        ) from None
+
+
+@notify_app.command("send")
+def notify_send(out: Output = DEFAULT, watch: bool = False):
+    """Drain pending notifications once or stay in the foreground."""
+    import time
+
+    while True:
+        if updates.offline():
+            typer.echo("Offline. Queue retained.")
+            return
+        notifications.send(out)
+        if not watch:
+            return
+        time.sleep(10)

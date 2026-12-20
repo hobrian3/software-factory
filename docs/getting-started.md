@@ -183,3 +183,5 @@ factory run --repo . --task ../tasks/task.toml \
 Review the result with `factory inspect RUN_ID` and `factory diff RUN_ID`. A functional delivery must fail its baseline and pass on the candidate. Do not weaken assertions to manufacture a failing baseline for a refactor.
 
 When finished, run `unset FACTORY_HOME` to restore the default state location. Keep `$lab` for future replay.
+
+For operator-approved alerts after installation see [delivery notifications](reference.md#delivery-notifications). The sender is optional and runs separately from delivery.

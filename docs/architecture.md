@@ -167,3 +167,9 @@ The viewer uses the selected home and run ID, attempt number and dispatch or rev
 Limits include 24 active rows and 24 historical rows per page, 4 MiB per run report, 64 KiB per patch, 128 events per poll and the latest 2,000 observed events in the current tab. Active summaries sample the last 32 KiB and 128 records. Replay lookup examines up to 201 directory entries. Only a projection of retained evidence is shown. Missing evidence means unknown.
 
 An optional check's `junit` record binds `run_id`, `attempt`, `patch_sha256`, zero-based check `index` and `sha256` to `attempts/NNN/evidence/check-INDEX.xml`. Only the selected attempt and first 16 checks are eligible. The viewer accepts UTF-8 testsuite or testsuites XML up to 128 KiB with no declarations of entities or document types. It displays at most 200 testcase identities, outcomes, times and retry labels. It ignores test output and never imports project data as a verdict.
+
+## Delivery notification boundary
+
+[Operator routes](reference.md#delivery-notifications) enroll new live run IDs before they become runnable. The worker collects finalized SQLite decisions after report publication and on recovery under the existing worker lock. Subscription fingerprints and observations live outside execution reports. Screens for the selected candidate also provide the bounded evidence used by the local export. An event binds run, resolution time, verdict and resume generation.
+
+The sender independently claims each event, destination and message type in SQLite. It commits an uncertain outcome before network I/O, checks current authorization and both file digests, then records the endpoint outcome. A crash can require reconciliation. No sender path calls a worker, updates a verdict, runs a replay or spends repair budget.

@@ -65,3 +65,5 @@ an internal mirror. See the operator reference for the JSON contract.
 The manifest lists the target, Python version, lock digest, packaged skill names,
 wheel versions and hashes. LICENSES contains the bundled notices. The internal
 SHA256SUMS checks the extracted files. A hash cannot authenticate an untrusted source.
+
+The dashboard and HTTPS server ship with the install. Plain `factory ui` is loopback-only. LAN viewing needs an operator profile and a trusted certificate. Notifications require separate operator opt-in and a sender. Set `FACTORY_OFFLINE=1` to keep delivery results local. Stop the viewer and sender before upgrading.

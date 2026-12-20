@@ -6,6 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .. import notifications
 from ..agents import LIVE_AGENTS, ScriptedAgent
 from ..artifacts import Run, now, publish, write
 from ..harness.config import error_message, parse, pin
@@ -135,6 +136,7 @@ def drain(
             interrupted.finish(
                 "blocked", failure_class="operator_required", error="Worker interrupted"
             )
+        notifications.collect(out, db)
         if resume_id:
             run = Run.load(out, db, resume_id)
             if run.report["status"] != "blocked":
@@ -166,4 +168,5 @@ def drain(
         ).fetchone():
             run = Run.load(out, db, row[0])
             execute(run)
+            notifications.collect(out, db)
             print(run.path.name, run.report["status"], flush=True)

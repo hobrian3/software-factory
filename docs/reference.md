@@ -43,6 +43,65 @@ key_file = "/absolute/private/path/server-key.pem"
 
 For connection trouble check the assigned address after network changes, client DNS, certificate dates and issuer chain, Wi-Fi client isolation, selected subnet and permitted port. An SSH connection alone does not establish reachability. Use direct HTTPS on an approved LAN. Avoid proxies, port forwarding and public exposure. Factory makes no firewall, DNS or trust changes.
 
+## Delivery notifications
+
+Notifications are off by default. They work with the viewer closed. Only opt in if the repository, audience, endpoint and evidence policy are approved. Use a dedicated operating-system account or private configuration directory. Configuration applies across Factory state homes under that configuration directory. Each sender processes just its selected state home.
+
+### Configure a route
+
+Create `~/.config/software-factory/notifications.toml` under the same configuration root as the LAN profile (`$XDG_CONFIG_HOME` if set). Use an owner-only directory and owner-only regular files (mode 0600) for the profile, receipts and webhook secrets. Keep them outside all repositories. Each webhook file contains exactly the HTTPS URL from the approved provider, including its secret. Avoid shell arguments, source control, agent prompts and logs. HTTPS uses system trust or the route's optional absolute `ca_file` pointing to an approved PEM CA bundle. Redirects are rejected.
+
+```toml
+[[routes]]
+name = "billing-slack"
+repository = "/absolute/path/to/checkout"
+alias = "Service A"
+audience = "Engineering"
+provider = "slack"
+authentication = "webhook"
+webhook_file = "/absolute/private/path/slack.url"
+events = ["passed", "failed", "blocked"]
+evidence = "summary"
+
+[[routes]]
+name = "billing-teams"
+repository = "/absolute/path/to/checkout"
+alias = "Service A"
+audience = "Reviewers"
+provider = "teams"
+authentication = "webhook"
+webhook_file = "/absolute/private/path/teams.url"
+ca_file = "/absolute/private/path/approved-ca.pem"
+events = ["failed", "attention"]
+evidence = "optional"
+report_origin = "https://reports.example.org"
+approved_files = ["processor.py"]
+```
+
+Use the canonical absolute checkout root. Separate clones require separate entries. Each destination has a unique name. Use the same approved repository alias across routes and one route per webhook per clone. The audience label documents the operator-approved readers. Confirm actual channel membership and permissions separately. Only Slack app incoming webhooks and Teams Workflows endpoints accepting Adaptive Card envelopes with webhook URL authentication are supported. Tenant requirements such as OAuth must keep that route disabled. Invalid authentication fails configuration validation.
+
+### Preview and operate
+
+- `factory notify status` validates the profile and lists the last 100 queue entries without printing endpoint secrets.
+- `factory notify preview RUN_ID --provider teams` or `factory notify preview RUN_ID --provider slack` renders the latest retained result using a preview alias, without sending, enrolling or contacting the network. Scripted runs can be previewed.
+- Start `factory notify send --watch` in a separate foreground terminal with the same operator settings and state home as the worker. Keep it open or supervise it as a foreground process. It checks every ten seconds. Ctrl+C or SSH disconnect can stop the sender. Use `factory notify send` for one batch of up to 100 due entries. Stop the sender before an upgrade.
+- Only newly submitted live deliveries with matching routes enroll. A persisted passed, failed or blocked decision produces one result per subscribed destination. Optional `attention` is a separate alert on an operator-required block. Choosing both `blocked` and `attention` requests two messages on such a block. A resumed decision has its own event. Demo submissions, replays, old runs, viewer activity and internal retries never enroll.
+- Offline mode (`FACTORY_OFFLINE=1` or `UV_OFFLINE=1`) preserves local results and queues. Restart the sender when online. A changed or removed route, rotated URL or changed CA cannot redirect pending evidence. Inspect failures locally. A confirmed connection failure, HTTP 429 or 503 retries after 30 then 60 seconds, up to three attempts. Entries expire after 24 hours. A lost response or interrupted claim stays `uncertain`. Reconcile manually with the destination before any follow-up. `accepted` means an HTTP success, without proof of receipt by a person. Delivery verdicts never change.
+
+### Evidence and publisher contract
+
+One versioned, self-contained `report.html` and `manifest.json` are saved under the selected private state home's `RUN_ID/notifications/EVENT/`. Review them locally. They preserve the decision-time evidence, including known gaps. Later replays cannot rewrite an earlier report. Only file labels explicitly listed in `approved_files` on every participating route and permitted by local diff screening can appear. Check and test identities may be sensitive. Review the export before authorizing sharing. Source, raw output, prompts, screenshots and direct file attachments are excluded.
+
+With `summary`, the message points to local evidence only. With `optional`, missing approval sends a summary explaining the gap. With `required`, the sender holds the message until a valid receipt exists or the entry expires. For shared evidence set `report_origin` to an approved HTTPS DNS origin. Never use a viewer, local path, public share or signed session URL.
+
+There is **no built-in publisher or store client**. An independently approved publisher must respect offline mode, verify the report SHA-256 from status, review the evidence and audience, and store the exact bytes immutably under authenticated access at `REPORT_ORIGIN/reports/EVENT/SHA256/report.html`. On success only, write an owner-only JSON receipt at `software-factory/receipts/EVENT/ROUTE_NAME.json` under the private configuration root. Substitute both identifiers.
+
+```json
+{"url":"https://reports.example.org/reports/EVENT/SHA256/report.html","audience":"Reviewers","access":"authenticated"}
+```
+
+Factory checks the exact URL, digest, audience declaration and local files. The receipt is the publisher's attestation of access control. Factory never probes a reader's permissions, creates anonymous links or uploads files. For a live pilot, separately approve a test channel, audience and synthetic workload first.
+
 ## Workstation checks
 
 Run these before installing from this checkout. They read local settings and contact the selected Docker daemon. The Python lookup disables downloads.

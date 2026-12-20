@@ -6,7 +6,7 @@ Write the change yourself, use Codex or GitHub Copilot directly, or delegate a t
 
 **[Verify your first Python change](docs/getting-started.md)** · [Try the credential-free demo](#run-the-demo) · [Troubleshooting](docs/reference.md#troubleshooting)
 
-Run `factory ui` for the optional [local dashboard](docs/reference.md#local-dashboard). Inspect saved patches, check evidence and active work offline. [Optional LAN viewing](docs/reference.md#lan-viewing) adds trusted HTTPS and terminal pairing for a phone or second computer.
+Run `factory ui` for the optional [local dashboard](docs/reference.md#local-dashboard). Inspect saved patches, check evidence and active work offline. [Optional LAN viewing](docs/reference.md#lan-viewing) adds trusted HTTPS and terminal pairing for a phone or second computer. [Optional delivery notifications](docs/reference.md#delivery-notifications) use a separate sender for Teams and Slack.
 
 ## Prerequisites
 
