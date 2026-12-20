@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from contextlib import ExitStack, contextmanager
@@ -82,14 +83,34 @@ def verify(root):
 
 @contextmanager
 def tool_lock(tools, *, exclusive):
-    with (tools / ".software-factory.lock").open("a") as lock:
+    with ExitStack() as stack:
         try:
-            fcntl.flock(
-                lock, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB
+            # v0.9.1 writers lock this file. Its parent survives tool replacement.
+            path = tools / ".software-factory.lock"
+            flags = (
+                os.O_NOFOLLOW
+                | os.O_NONBLOCK
+                | (os.O_RDWR if exclusive else os.O_RDONLY)
             )
+            try:
+                fd = os.open(path, flags)
+            except FileNotFoundError:
+                # Join a concurrent creator on the same inode before starting work.
+                fd = os.open(path, flags | os.O_CREAT, 0o600)
+            stack.callback(os.close, fd)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError
+            mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(
                 "Factory is busy. Retry when all commands have finished."
+            ) from exc
+        except OSError as exc:
+            raise ValueError(
+                "Cannot coordinate Factory commands. Have the installer provision "
+                "a readable .software-factory.lock in the uv tools directory before "
+                "making it read-only. Updates require write access."
             ) from exc
         yield
 

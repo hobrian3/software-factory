@@ -48,6 +48,18 @@ Use absolute paths to files supplied by your secret mechanism. Each optional fil
 
 Use plain HTTPS prefixes without user information, query strings, encoded paths or fragments. Redirects and alternate download hosts are refused. A registry serving artifacts outside its approved path is unsupported. Keep project files free of credentials and private machine settings. Standard npm locks contain resolved package URLs, so use only paths permitted in the repository. Treat locks, installed packages, local images, caches and run state as private.
 
+### Python wheel directories
+
+With only `index`, wheels must be under the index. For a repository with a separate artifact directory, replace the Python table in the **private operator profile** with the approved settings. Retain the existing token file if required.
+
+```toml
+[python]
+index = "https://registry.example.com/repository/python/simple/"
+artifact_prefixes = ["https://registry.example.com/repository/python/packages/"]
+```
+
+Discovery stays under the index. Factory resolves wheel links against the project page. For example, `../../packages/demo/` from `simple/demo/` resolves to `packages/demo/`. Each extra prefix must end in a slash and be a strict subdirectory of the same HTTPS repository containing `simple/`. Approving a directory also authorizes sending the Python bearer token there. Approve only required directories. Both pip and uv still require locked SHA-256 hashes.
+
 ## Approved Docker bases
 
 Pass the same absolute `--operator` path across repositories. Omit the entire table for the original preloaded tags. With the table, list each needed base once. The short keys `python:3.12-slim` (pip and uv) and `node:22-alpine` (npm) also work. Python alone needs only the Python entry. Missing entries block preparation without public fallback. Project images, service probes and project Dockerfiles keep their own names. `--image` names the prepared output.
@@ -120,6 +132,23 @@ FACTORY_OFFLINE=1 factory verify --repo "$repo"
 For uv substitute `--tool uv` on the backend command. Provide a trusted Linux executable on PATH matching the builder architecture. Preparation stages approved inputs and hash-checked artifacts in a clean directory. Each download is limited to 128 MiB. Credentials stay with the host downloader. [BuildKit secrets](https://docs.docker.com/build/building/secrets/) supply temporary CA and installer configuration. The fixed installation recipe runs with networking disabled. pip and uv use only staged wheels. npm seeds an isolated cache and runs [npm ci](https://docs.npmjs.com/cli/v10/commands/npm-ci/) with `--ignore-scripts --no-audit --no-fund --offline` and a temporary [strict TLS configuration](https://docs.npmjs.com/cli/v10/configuring-npm/npmrc/). There is no install fallback.
 
 Keep the JSON receipt with its input digest, tool versions, OS, architecture and image ID. Checks use the pinned image and compare the reconstructed inputs before execution. Changed inputs require review and fresh preparation. A missing script or image blocks verification. npm runs only the selected script in a disposable copy with read-only dependencies. The existing 32 MiB temporary filesystem limits build output and project size. Use projects that fit and do not require writable dependencies. No credentials or registry connectivity are needed during verification, repair or replay.
+
+## Troubleshooting and preparation history
+
+- For `artifact_path_not_approved`, check the resolved wheel directory with the repository operator. Keep the index URL for discovery. Redirects, encoded paths and other repositories remain unsupported.
+- Help for prepare, doctor and verify needs no writable installation or state. Factory readers, updates and rollbacks use the same Factory-owned `.software-factory.lock` in the uv tools directory, including v0.9.1 writers. The file survives replacement of the tool and is independent of home and state settings. If busy, let active commands finish. Never remove or replace an active lock.
+- On first use Factory creates the file if missing. Before making a fresh uv installation read-only, run `factory status` with private state while the tools directory is writable, or have the installer provision the empty regular file. Readers only need read access to an existing lock. If it is missing on a read-only installation, protected commands block because a legacy writer could otherwise start concurrently. Do not change workstation permissions or uv's own locks.
+- For `lock_rejected`, check the dependency lock before diagnosing registry access. Python requires exact versions and SHA-256 hashes. A `wheel_download_rejected` occurs after the Python lock passes validation.
+- A parsed preparation writes one private SQLite row, including blocked and failed attempts before a delivery run exists. A new invocation gets a new ID. Internal retries share one attempt. Project IDs hash the local project location. Moving it changes that identifier. These records stay local and grant no acceptance or repair authority. Help and argument parsing errors produce no attempt. If history is unavailable, check that the absolute private state directory is writable and outside the repository. Factory preserves the preparation result without writing a fallback log.
+
+Read attempts and reason counts after restarting the CLI with the same state setting.
+
+```sh
+state=${FACTORY_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/software-factory}
+sqlite3 -readonly -header "$state/tasks.sqlite3" \
+  'SELECT * FROM preparations ORDER BY timestamp;
+   SELECT reason, count(*) AS attempts FROM preparations GROUP BY reason;'
+```
 
 ## Managed Mac smoke test
 

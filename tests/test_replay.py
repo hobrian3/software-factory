@@ -228,6 +228,7 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.8.0", "0.8.1"),
         ("0.8.1", "0.9.0"),
         ("0.9.0", "0.9.1"),
+        ("0.9.1", "0.9.2"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):

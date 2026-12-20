@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urldefrag, urljoin
 
 from . import base_images, registry, updates
-from .artifacts import write
+from .artifacts import Preparation, write
 from .base_images import BASE, inspect_base
 from .models import Model
 from .registry import RegistryError, endpoint, fetch
@@ -30,6 +30,7 @@ class Trust(Model):
 
 class Python(Model):
     index: str
+    artifact_prefixes: list[str] = []
     token_file: str | None = None
 
 
@@ -124,6 +125,26 @@ def settings(path, repo):
             if file and not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", token):
                 raise RegistryError("Invalid registry token")
             result[name] = (url, token)
+            if name == "python" and profile.python.artifact_prefixes:
+                root = url.removesuffix("simple/")
+                if not url.endswith("/simple/") or endpoint(root).path in (
+                    "/",
+                    "/repository/",
+                ):
+                    raise RegistryError(
+                        "Artifact prefixes require a repository-specific /simple/ index"
+                    )
+                for prefix in profile.python.artifact_prefixes:
+                    endpoint(prefix)
+                    if (
+                        not prefix.startswith(root)
+                        or prefix == root
+                        or not prefix.endswith("/")
+                    ):
+                        raise RegistryError(
+                            "Expected a wheel directory inside the approved repository"
+                        )
+                result[name] = (url, token, *profile.python.artifact_prefixes)
         return result, ca, proxy, mapping
     except RegistryError:
         raise
@@ -133,6 +154,10 @@ def settings(path, repo):
 
 def reject_override(data, kind):
     if isinstance(data, dict):
+        if "artifact_prefixes" in data:
+            raise RegistryError(
+                "Set artifact_prefixes only in the private operator profile"
+            )
         if "base_images" in data or "docker" in data:
             raise RegistryError(
                 f"Set {BASE[kind]} only in the private operator profile"
@@ -365,9 +390,12 @@ def python_plan(raw):
     return plan
 
 
-def wheels(raw, stage, source, ca, proxy):
-    base, token = source
-    for name, version, hashes in python_plan(raw):
+def wheels(raw, stage, source, ca, proxy, *, attempt=None):
+    base, token, *directories = source
+    plan = python_plan(raw)
+    if attempt is not None:
+        attempt.stage = "wheel_download"
+    for name, version, hashes in plan:
         url = base + name + "/"
         index = Links()
         index.feed(fetch(base, url, ca, proxy, token).decode())
@@ -381,9 +409,17 @@ def wheels(raw, stage, source, ca, proxy):
                 continue
             if fragment.startswith("sha256=") and fragment[7:] not in hashes:
                 continue
-            content = fetch(base, path, ca, proxy, token)
+            approved = next(
+                (p for p in (base, *directories) if path.startswith(p)), None
+            )
+            if not approved:
+                raise RegistryError(
+                    "Unapproved registry origin or path. Check python.artifact_prefixes",
+                    reason="artifact_path_not_approved",
+                )
+            content = fetch(approved, path, ca, proxy, token)
             if hashlib.sha256(content).hexdigest() not in hashes:
-                raise RegistryError("Wheel SHA-256 mismatch")
+                raise RegistryError("Wheel SHA-256 mismatch", reason="hash_mismatch")
             (stage / filename).write_bytes(content)
             found = True
         if not found:
@@ -566,9 +602,13 @@ def offline():
     )
 
 
-def prepare(path, repo, cwd, tool, image):
+def prepare(path, repo, cwd, tool, image, *, attempt=None):
+    attempt = attempt or Preparation()
+    attempt.stage = "operator"
     if offline():
-        raise RegistryError("Offline mode. Load a previously prepared image")
+        raise RegistryError(
+            "Offline mode. Load a previously prepared image", reason="offline"
+        )
     if not re.fullmatch(r"factory-deps:[a-z0-9][a-z0-9._-]{0,95}", image):
         raise RegistryError("Use a local factory-deps:NAME image")
     sources, ca, proxy, mapping = settings(path, repo)
@@ -577,7 +617,9 @@ def prepare(path, repo, cwd, tool, image):
         raise RegistryError(f"Missing approved registry for {kind}")
     if mapping is not None:
         base_images.state_dir(repo)
+    attempt.stage = "project"
     files = project_files(repo, cwd, kind)
+    attempt.stage = "base_image"
     base = inspect_base(kind, base_images.resolve(kind, mapping))
     with TemporaryDirectory() as folder:
         tmp = Path(folder)
@@ -585,6 +627,7 @@ def prepare(path, repo, cwd, tool, image):
         stage = tmp / "context"
         stage.mkdir()
         if kind == "npm":
+            attempt.stage = "lock"
             plan = npm_plan(files, sources)
             config = ["strict-ssl=true", "registry=" + sources["npm"][0]]
             config.extend(
@@ -595,10 +638,11 @@ def prepare(path, repo, cwd, tool, image):
             for name, raw in files.items():
                 (stage / name).write_bytes(raw)
             secrets["npmrc"] = ("\n".join(config) + "\n").encode()
+            attempt.stage = "tarball_download"
             for i, (origin, url, token, sri) in enumerate(plan):
                 data = fetch(origin, url, ca, proxy, token)
                 if base64.b64encode(hashlib.sha512(data).digest()).decode() != sri[7:]:
-                    raise RegistryError("npm SHA-512 mismatch")
+                    raise RegistryError("npm SHA-512 mismatch", reason="hash_mismatch")
                 (stage / f"pkg{i}.tgz").write_bytes(data)
             command = """export npm_config_userconfig=/run/secrets/npmrc npm_config_offline=true npm_config_ignore_scripts=true
 cp /stage/*.json .
@@ -614,12 +658,21 @@ fi
 node --version > /opt/factory/tools
 npm --version >> /opt/factory/tools"""
         else:
+            attempt.stage = "installer"
             if tool == "uv":
                 executable = shutil.which("uv")
                 if not executable or Path(executable).resolve().is_relative_to(repo):
                     raise RegistryError("Missing uv executable")
                 shutil.copyfile(executable, stage / "uv")
-            wheels(files["requirements.lock"], stage, sources["python"], ca, proxy)
+            attempt.stage = "lock"
+            wheels(
+                files["requirements.lock"],
+                stage,
+                sources["python"],
+                ca,
+                proxy,
+                attempt=attempt,
+            )
             (stage / "lock").write_bytes(files["requirements.lock"])
             secrets["index"] = sources["python"][0].encode()
             flags = "--no-index --find-links=/stage --require-hashes --only-binary=:all: --target=/opt/factory -r /stage/lock"
@@ -667,7 +720,9 @@ LABEL {LABEL}={label}
 """
         if kind == "python":
             recipe += "ENV PYTHONPATH=/opt/factory PYTHONDONTWRITEBYTECODE=1 PATH=/opt/factory/bin:$PATH HOME=/tmp\n"
+        attempt.stage = "build"
         build(tmp, base, recipe, secrets, image=image)
+    attempt.stage = "receipt"
     receipt = metadata(image, kind, files, base=base)
     versions = subprocess.check_output(
         [

@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -18,7 +19,7 @@ import typer
 from . import dependencies, distribution, findings, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
-from .artifacts import Run, connect, now, write
+from .artifacts import Preparation, Run, connect, now, write
 from .discovery import discover
 from .evaluation import CASES, experiment, validate
 from .evaluation.benchmark import CONFIGS, compare
@@ -69,17 +70,20 @@ Output = Annotated[
 @app.callback()
 def factory(ctx: typer.Context):
     """Generate and independently verify a local Git patch."""
-    if ctx.invoked_subcommand != "update":
-        prefix = Path(sys.prefix)
-        if (prefix / "uv-receipt.toml").is_file():
-            try:
-                ctx.with_resource(
-                    distribution.tool_lock(prefix.parent, exclusive=False)
-                )
-            except ValueError as exc:
-                raise typer.BadParameter(str(exc)) from exc
-        if ctx.invoked_subcommand not in ("prepare", "doctor"):
-            updates.notify()
+    # These commands acquire protection after Typer handles their eager help.
+    if ctx.invoked_subcommand not in ("update", "prepare", "doctor", "verify"):
+        protect(ctx, notify=True)
+
+
+def protect(ctx, *, notify=False):
+    prefix = Path(sys.prefix)
+    if (prefix / "uv-receipt.toml").is_file():
+        try:
+            ctx.with_resource(distribution.tool_lock(prefix.parent, exclusive=False))
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    if notify:
+        updates.notify()
 
 
 def show_review(entry, decision=None):
@@ -808,6 +812,7 @@ def diff(run_id: str, out: Output = DEFAULT):
 
 @app.command()
 def verify(
+    ctx: typer.Context,
     repo: Path = Path("."),
     task: Path | None = None,
     verification: Path | None = None,
@@ -816,6 +821,7 @@ def verify(
     out: Output = DEFAULT,
 ):
     """Verify Git working tree edits against committed development checks or external acceptance."""
+    protect(ctx, notify=True)
     from .harness.local import HiddenEdit, local
 
     repo = repo.resolve()
@@ -891,6 +897,7 @@ def verify_image(
 
 @app.command()
 def prepare(
+    ctx: typer.Context,
     operator: Annotated[Path, typer.Option()],
     tool: Annotated[Literal["pip", "uv", "npm"], typer.Option()],
     repo: Path = Path("."),
@@ -898,12 +905,29 @@ def prepare(
     image: str | None = None,
 ):
     """Build a local image from approved locked dependencies without project code."""
-    repo = repo.resolve()
+    attempt = Preparation()
+    project_id = None
+    outcome, reason = "failed", "interrupted"
     image = image or ("factory-deps:npm" if tool == "npm" else "factory-deps:python")
     try:
+        protect(ctx)
+        repo = repo.resolve()
         revision(repo)
-        result = dependencies.prepare(operator, repo, project, tool, image)
+        project_id = hashlib.sha256(os.fsencode((repo / project).resolve())).hexdigest()
+        result = dependencies.prepare(
+            operator, repo, project, tool, image, attempt=attempt
+        )
+        outcome, reason = "success", "prepared"
+    except typer.BadParameter:
+        outcome, reason = "blocked", "coordination_unavailable"
+        raise
     except dependencies.RegistryError as exc:
+        reason = exc.reason or attempt.stage + "_rejected"
+        outcome = (
+            "failed"
+            if reason == "hash_mismatch" or attempt.stage in ("build", "receipt")
+            else "blocked"
+        )
         raise typer.BadParameter(str(exc)) from None
     except (
         ValueError,
@@ -915,9 +939,19 @@ def prepare(
         AttributeError,
         IndexError,
     ):
+        outcome, reason = "failed", attempt.stage + "_error"
         raise typer.BadParameter(
             "Invalid project, operator inputs or unavailable preparation tools"
         ) from None
+    finally:
+        try:
+            out = Path(os.getenv("FACTORY_HOME", DEFAULT))
+            attempt.save(out, repo, project_id, tool, outcome, reason)
+        except (OSError, ValueError, RuntimeError, sqlite3.Error, ImportError):
+            typer.echo(
+                "Preparation history unavailable. Check writable private FACTORY_HOME outside the repository.",
+                err=True,
+            )
     typer.echo(json.dumps(dict(image=image, **result), indent=2))
 
 
@@ -931,6 +965,7 @@ def doctor(
     connect: bool = False,
 ):
     """Check verification prerequisites. Run verify to test application dependencies."""
+    protect(ctx)
     from .harness import browser_check
     from .harness.config import resolve
     from .harness.local import policy

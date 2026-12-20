@@ -1,6 +1,9 @@
+import fcntl
 import io
 import json
 import os
+import subprocess
+import sys
 import tarfile
 
 import pytest
@@ -237,3 +240,99 @@ def test_busy_legacy_worker_is_never_replaced(tmp_path, monkeypatch):
         fcntl.flock(worker, fcntl.LOCK_EX)
         with pytest.raises(ValueError, match="Active Factory"):
             dist.manage("upgrade", tmp_path)
+
+
+def test_help_needs_no_coordination(tmp_path, monkeypatch, factory):
+    (tmp_path / "uv-receipt.toml").touch()
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(dist, "tool_lock", lambda *_a, **_k: pytest.fail("lock"))
+    monkeypatch.setattr(updates, "notify", lambda: pytest.fail("update"))
+    for args in ((), ("prepare",), ("doctor",), ("verify",)):
+        assert "Usage" in factory(*args, "--help")
+    assert not (tmp_path / "state").exists()
+
+
+def test_command_excludes_writer_and_releases_on_interrupt(tmp_path, monkeypatch):
+    tools = tmp_path / "tools"
+    prefix = tools / dist.NAME
+    prefix.mkdir(parents=True)
+    (prefix / "uv-receipt.toml").touch()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "reader"))
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+
+    def interrupt():
+        monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "writer"))
+        with (
+            pytest.raises(ValueError, match="busy"),
+            dist.tool_lock(tools, exclusive=True),
+        ):
+            pytest.fail("writer acquired lock")
+        raise KeyboardInterrupt
+
+    legacy = tools / ".software-factory.lock"
+    assert not legacy.exists()
+    monkeypatch.setattr(updates, "notify", interrupt)
+    assert CliRunner().invoke(app, ["verify"]).exit_code == 130
+    assert legacy.is_file()
+    with dist.tool_lock(tools, exclusive=True):
+        pass
+    with legacy.open("rb") as old:
+        fcntl.flock(old, fcntl.LOCK_EX)
+        with (
+            pytest.raises(ValueError, match="busy"),
+            dist.tool_lock(tools, exclusive=False),
+        ):
+            pytest.fail("ignored legacy writer")
+    legacy.unlink()
+    legacy.mkdir()
+    result = CliRunner().invoke(app, ["verify"])
+    assert result.exit_code == 2 and "Cannot coordinate" in result.output
+
+
+@pytest.mark.parametrize("writer", ["current", "legacy"])
+@pytest.mark.parametrize("provisioned", [False, True])
+def test_installation_lock_across_processes(tmp_path, writer, provisioned):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    if provisioned:
+        (tools / ".software-factory.lock").touch()
+    # The old standalone installer only opens the installation file in append mode.
+    script = """
+import fcntl, sys
+from pathlib import Path
+from software_factory.distribution import tool_lock
+tools = Path(sys.argv[1])
+try:
+    if sys.argv[2] == "legacy":
+        with (tools / ".software-factory.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:
+        with tool_lock(tools, exclusive=True):
+            pass
+except BlockingIOError:
+    print("busy")
+except ValueError as exc:
+    if "busy" not in str(exc):
+        raise
+    print("busy")
+else:
+    print("entered")
+"""
+
+    def run():
+        return subprocess.check_output(
+            [sys.executable, "-c", script, tools, writer],
+            env={
+                **os.environ,
+                "HOME": str(tmp_path / "other"),
+                "FACTORY_HOME": str(tmp_path / "state"),
+                "XDG_STATE_HOME": str(tmp_path / "xdg"),
+            },
+            text=True,
+            timeout=10,
+        ).strip()
+
+    with dist.tool_lock(tools, exclusive=False):
+        assert run() == "busy"
+    assert run() == "entered"
