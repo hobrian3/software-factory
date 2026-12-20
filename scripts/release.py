@@ -153,6 +153,17 @@ def check_dist(directory, version, *, offline=False):
     modules = {
         str(p.relative_to("src")) for p in Path("src/software_factory").rglob("*.py")
     }
+    modules.update(
+        "software_factory/ui/" + name
+        for name in (
+            "index.html",
+            "style.css",
+            "app.js",
+            "verify.js",
+            "activity.js",
+            "history.js",
+        )
+    )
     skills = {
         f"skills/{name}/{file}"
         for name in NAMES

@@ -4,6 +4,20 @@
 
 Run project commands from the target repository and `examples/` scripts from the Software Factory checkout. If your shell can't find `factory` after installation, add the directory printed by `uv tool dir --bin` to `PATH`.
 
+## Local dashboard
+
+Run `factory ui` and open its printed loopback URL in a local browser. Start from a known run with `factory ui --run RUN_ID`. Use `--out` or `FACTORY_HOME` to select one private state home, and `--port` for a specific free local port. The default is an ephemeral port on 127.0.0.1. Keep the URL private. The fragment carries a fresh session credential, removed from the address bar after opening. Stop with Ctrl+C. Close the viewer before updating the same tool installation.
+
+For a temporary **scripted** demonstration from a checkout with dependencies cached, run `uv run --offline python examples/dashboard.py`. Open **Enforce currency precision** to trace the failed check despite a passing unit suite. Compare both attempts of **Correct discount totals**. Expand **unit** for individual results. Compare the Agents tabs of **Validate invoice totals** and **Normalize event timestamps**. The sample includes overlapping timestamps, repeated local identities, retries and frozen active states. It never starts a worker.
+
+- **All runs** includes delivery and local verification. Repository filters use an opaque checkout identity. Provider and repository options come from visible records. Active and queued work stays above paged history. **Needs attention** includes past failures, so an entry need not represent a current incident. Reporting is stale after five minutes without an observed event. Waiting requires an explicit observation. Neither changes a verdict.
+- **Summary** separates the recorded decision from the inspected attempt. A missing, changed or hidden patch stays hidden. No working tree is read. Scope and budget require recorded evidence. Correction links are shown as unverified here because the viewer does not run Git or repeat verification. Use the findings CLI for authoritative validation.
+- **Verification** compares consecutive attempts under the recorded verification inputs. The requirement table uses explicit check IDs only. Browser outcomes and named data checks can be expanded. Aggregate counts stay aggregate. Optional digest-bound JUnit XML details remain project observations. Factory does not discover or import arbitrary project reports. Replay and standalone **Image checks** cannot grant acceptance or authorize a repair.
+- **Agents** and **Timeline** display Factory events, invocation boundaries and explicitly recorded activity. Codex and Copilot adapters restrict tools and delegation. Expect gaps in child or tool detail. Scripted examples demonstrate richer reporting. No independent sessions are inspected. **Preparations** counts attempts separately, even when no delivery was created.
+- Use Tab and Shift+Tab to move, Enter to open links, Space to expand details, and Escape to close mobile navigation. The table of requirements scrolls horizontally when needed. The viewer has no remote assets or controls for starting work.
+
+If disconnected, check the terminal and reopen the current session link after a restart. Polling resumes automatically during a temporary interruption. For empty history, check the selected home, filters, permissions and retention. A missing database is never created. For incomplete history, check whether files were removed, rotated, too large or malformed. Treat even screened diffs as private source. Pattern matching cannot recognize every confidential value.
+
 ## Workstation checks
 
 Run these before installing from this checkout. They read local settings and contact the selected Docker daemon. The Python lookup disables downloads.

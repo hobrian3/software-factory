@@ -3,11 +3,12 @@ import subprocess
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from .. import harness, replay, verification, workspace
 from ..agents import Agent
 from ..agents.base import ProviderUnavailable
-from ..artifacts import Run, write
+from ..artifacts import Run, now, write
 from ..harness.config import Harness
 from ..harness.requirements import coverage, outcomes, reproduced
 from ..models import Request, Task, Verification
@@ -37,12 +38,19 @@ def is_documentation(name: str) -> bool:
 
 def propose(run, agent, request, repair_of):
     report = run.report
+    invocation = uuid4().hex
     run.event(
         "generating",
+        invocation=invocation,
         attempt=request.attempt,
         feedback_bytes=len(request.feedback.encode()),
     )
-    call = dict(attempt=request.attempt, review_repair_of=repair_of)
+    call = dict(
+        invocation=invocation,
+        started=now(),
+        attempt=request.attempt,
+        review_repair_of=repair_of,
+    )
     report.setdefault("agent_calls", []).append(call)
     if repair_of in report.get("repair_origins", {}):
         # A hard stop before checkpointing the patch leaves dispatch ambiguous.
@@ -74,6 +82,7 @@ def propose(run, agent, request, repair_of):
         return proposal
     finally:
         call.update(
+            finished=now(),
             duration_seconds=round(time.monotonic() - called, 3),
             usage=getattr(agent, "usage", None),
         )
@@ -333,10 +342,11 @@ def deliver(
                         raise RuntimeError("Missing passing requirement evidence")
                     if result["status"] == "failed":
                         failed.add(digest)
-                if "candidate_sha256" in report and report.get("repair_policy"):
+                if "candidate_sha256" in report and "exit_code" in result:
                     result["candidate_sha256"] = report["candidate_sha256"]
                 if warnings:
                     result["test_quality_flags"] = warnings
+                result["scope"] = "Allowed paths checked"
                 result["patch_sha256"] = digest
             if repair_of:
                 result["review_repair_of"] = repair_of

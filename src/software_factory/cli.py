@@ -82,7 +82,7 @@ def protect(ctx, *, notify=False):
             ctx.with_resource(distribution.tool_lock(prefix.parent, exclusive=False))
         except ValueError as exc:
             raise typer.BadParameter(str(exc)) from exc
-    if notify:
+    if notify and (ctx.invoked_subcommand or ctx.info_name) != "ui":
         updates.notify()
 
 
@@ -1099,3 +1099,18 @@ def doctor(
     typer.echo(json.dumps(data, indent=2))
     if issues:
         raise typer.Exit(2)
+
+
+@app.command()
+def ui(
+    out: Output = DEFAULT,
+    port: Annotated[int, typer.Option(min=0, max=65535)] = 0,
+    run: str | None = None,
+):
+    """View private Factory history on loopback. Stop with Ctrl+C."""
+    from .ui import serve
+
+    try:
+        serve(out, port, run)
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from None

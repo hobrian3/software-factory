@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Software Factory</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <aside>
+      <div class="brand">
+        <svg aria-hidden="true" viewBox="0 0 32 32">
+          <path fill="#8ce6cc" d="M2 9 16 2l14 7-14 7z" />
+          <path fill="#50bcae" d="m2 13 14 7 14-7v5l-14 7-14-7z" />
+          <path fill="#87a8ff" d="m2 22 14 7 14-7v4l-14 7-14-7z" /></svg
+        ><strong>Software Factory</strong>
+      </div>
+      <nav aria-label="Workspace" id="nav"></nav>
+      <footer><span>v0.10.0</span><span>Read only</span></footer>
+    </aside>
+    <div id="shell">
+      <header>
+        <button id="menu" aria-label="Toggle navigation"></button>
+        <div id="crumb"></div>
+        <span id="connection" role="status">Connecting</span
+        ><button id="theme" aria-label="Toggle color theme"></button>
+      </header>
+      <p id="issue" class="notice" role="alert" hidden></p>
+      <main id="main" tabindex="-1"><p>Loading run history…</p></main>
+    </div>
+  </body>
+</html>

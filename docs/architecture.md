@@ -155,3 +155,13 @@ verification evidence, project configuration or provider settings.
 ## Standalone image checks
 
 [Final-image verification](final-image.md) shares Docker capability checks and ownership-based cleanup. It runs the image defaults without mounting a checkout. A separate trusted probe joins only the service network namespace. The private SQLite image records are outside the task queue, acceptance and bundle paths. Replay pins the original image and probe identities and checks the verifier and profile fingerprints.
+
+## Read-only dashboard
+
+The [local dashboard](reference.md#local-dashboard) uses a separate SQLite connection in read-only mode for each snapshot. It never calls the scheduler, a provider or the updater. Fixed routes serve bundled assets and allowlisted projections. Data requests require the session bearer, the exact local host and same-origin browser context. No user-selected filenames or SQL are accepted.
+
+The viewer uses the selected home and run ID, attempt number and dispatch or review ID as identity boundaries. New proposals record an invocation UUID and timestamps. A saved attempt retains its checked scope and candidate hash when available. A provider activity event in the existing JSONL stream requires an invocation, attempt, event ID and owning agent ID. The viewer scopes child and call IDs to that invocation. Tool arguments and output are excluded. A cursor binds the byte offset to the run, file identity and first record. Polling resumes at complete lines and reopens retained history after replacement. A fresh viewer reconstructs the view from the retained files.
+
+Limits include 24 active rows and 24 historical rows per page, 4 MiB per run report, 64 KiB per patch, 128 events per poll and the latest 2,000 observed events in the current tab. Active summaries sample the last 32 KiB and 128 records. Replay lookup examines up to 201 directory entries. Only a projection of retained evidence is shown. Missing evidence means unknown.
+
+An optional check's `junit` record binds `run_id`, `attempt`, `patch_sha256`, zero-based check `index` and `sha256` to `attempts/NNN/evidence/check-INDEX.xml`. Only the selected attempt and first 16 checks are eligible. The viewer accepts UTF-8 testsuite or testsuites XML up to 128 KiB with no declarations of entities or document types. It displays at most 200 testcase identities, outcomes, times and retry labels. It ignores test output and never imports project data as a verdict.

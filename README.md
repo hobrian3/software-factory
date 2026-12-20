@@ -6,6 +6,8 @@ Write the change yourself, use Codex or GitHub Copilot directly, or delegate a t
 
 **[Verify your first Python change](docs/getting-started.md)** · [Try the credential-free demo](#run-the-demo) · [Troubleshooting](docs/reference.md#troubleshooting)
 
+Run `factory ui` for the optional [local dashboard](docs/reference.md#local-dashboard). Inspect saved patches, check evidence and active work offline.
+
 ## Prerequisites
 
 - **Host** — Python 3.12+ and Git with a committed target. The walkthrough uses Linux x86_64 and uv. Metadata discovery works without Docker.
