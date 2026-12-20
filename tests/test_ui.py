@@ -429,3 +429,96 @@ def test_dashboard_evidence_gaps(tmp_path):
                 assert check["tests"][0]["status"] == "unexecuted"
             else:
                 assert not check["tests"] and "Incomplete" in check["note"]
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        '<testsuites tests="2"><testsuite tests="1"><testcase name="one"/></testsuite></testsuites>',
+        '<testsuite tests="1" failures="1"><testcase name="one"/></testsuite>',
+        '<testsuite errors="0"><testcase name="x"><error/></testcase></testsuite>',
+        '<testsuites skipped="1"><testsuite><testcase name="x"/></testsuite></testsuites>',
+        '<testsuite><testcase name="x" status="passed"><failure/></testcase></testsuite>',
+        '<testsuite><testcase name="x"><skipped/><failure/></testcase></testsuite>',
+        '<testsuites tests="2"><testsuite tests="2"><testcase name="x"/></testsuite><testsuite><testcase name="y"/></testsuite></testsuites>',
+        '<testsuite failures="0">'
+        + '<testcase name="ok"/>' * 200
+        + '<testcase name="last"><failure/></testcase></testsuite>',
+    ],
+    ids=[
+        "wrapper",
+        "failure-total",
+        "error-total",
+        "skipped-total",
+        "status-conflict",
+        "mixed-markers",
+        "nested",
+        "after-limit",
+    ],
+)
+def test_inconsistent_junit(saved, xml):
+    cases, note = read_junit(saved, xml)
+    assert not cases
+    assert note.startswith(("Incomplete report", "Inconsistent report"))
+
+
+def read_junit(saved, xml):
+    from software_factory.ui.verification import junit
+
+    raw = xml.encode()
+    path = saved.path / "attempts/001/evidence/check-0.xml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(raw)
+    attempt = saved.report["attempts"][0]
+    ref = dict(
+        run_id=saved.path.name,
+        attempt=1,
+        index=0,
+        patch_sha256=attempt["patch_sha256"],
+        sha256=hashlib.sha256(raw).hexdigest(),
+    )
+    return junit(saved.path, 1, 0, attempt, ref)
+
+
+def test_nested_junit_consistent_outcomes(saved):
+    cases, note = read_junit(
+        saved,
+        """<testsuites tests="5" failures="1" errors="1" skipped="1" disabled="1">
+    <testsuite tests="2" failures="1"><testcase name="ok"/><testcase name="bad"><failure/></testcase></testsuite>
+    <testsuite tests="3"><testcase name="exception"><error/></testcase><testcase name="skip"><skipped/></testcase><testcase name="off" status="notrun"/></testsuite></testsuites>""",
+    )
+    assert [c["status"] for c in cases] == [
+        "passed",
+        "failed",
+        "error",
+        "skipped",
+        "unexecuted",
+    ]
+    assert "project-reported" in note
+
+
+def test_junit_partial_and_unknown_result(saved):
+    cases, note = read_junit(
+        saved, '<testsuite truncated="true"><testcase name="one"/></testsuite>'
+    )
+    assert not cases and "Incomplete" in note
+    cases, _ = read_junit(
+        saved,
+        '<testsuite><testcase name="one" status="passed" result="pending"/></testsuite>',
+    )
+    assert cases[0]["status"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        '<testcase name="one" incomplete="true"/>',
+        '<testcase name="one" truncated="1"/>',
+        '<testcase name="one"><result><failure/></result></testcase>',
+        '<testcase name="one"><failure xmlns="urn:test"/></testcase>',
+    ],
+    ids=["incomplete-case", "truncated-case", "misplaced-marker", "namespaced-marker"],
+)
+def test_junit_unsupported_evidence(saved, case):
+    cases, note = read_junit(saved, "<testsuite>" + case + "</testsuite>")
+    assert not cases and note.startswith(("Incomplete", "Inconsistent"))

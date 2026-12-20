@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from datetime import datetime
 
-from .ui.summary import detail, digest, number, patch, read_file
+from .ui.summary import BLOCK_REASONS, detail, digest, number, patch, read_file
 
 
 def sha(data):
@@ -88,6 +88,17 @@ def summary(report, event):
     ]
     if event == "attention":
         lines.append("Delivery blocked")
+    blocked = report["verdict"] == "blocked"
+    if blocked:
+        reason = report.get("reason")
+        # A stored fallback label may be project-controlled. Only export known categories.
+        if reason not in BLOCK_REASONS:
+            reason = (
+                "Operator intervention required"
+                if reason == "operator_required"
+                else "Reason unavailable"
+            )
+        lines.append("Blocker · " + reason)
     for i, check in enumerate(checks, 1):
         if check["status"] in (
             "failed",
@@ -96,7 +107,8 @@ def summary(report, event):
             "timeout",
             "changes_requested",
         ):
-            lines.append(f"{check['source']} #{i} · {check['status']}")
+            prefix = "Verification · " if blocked else ""
+            lines.append(f"{prefix}{check['source']} #{i} · {check['status']}")
             break
     seconds = report["seconds"]
     duration = f"{seconds:.1f}s" if seconds is not None else "duration unavailable"

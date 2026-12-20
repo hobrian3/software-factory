@@ -218,22 +218,25 @@ def findings(db, r, n):
     return result
 
 
+BLOCK_REASONS = (
+    "Missing executable or input file",
+    "Execution budget exhausted",
+    "Baseline verification timed out",
+    "Required baseline check timed out",
+    "Check baseline runtime dependencies and timeout limits",
+    "Missing passing requirement evidence",
+    "Baseline must reproduce the mapped failures",
+    "Acceptance checks already pass on the base commit",
+    "Worker interrupted",
+    "Local verification interrupted",
+    "Review blocked",
+    "Verification infrastructure failed",
+)
+
+
 def blocker(r):
     # Errors can contain file names, provider messages and command arguments.
-    for prefix in (
-        "Missing executable or input file",
-        "Execution budget exhausted",
-        "Baseline verification timed out",
-        "Required baseline check timed out",
-        "Check baseline runtime dependencies and timeout limits",
-        "Missing passing requirement evidence",
-        "Baseline must reproduce the mapped failures",
-        "Acceptance checks already pass on the base commit",
-        "Worker interrupted",
-        "Local verification interrupted",
-        "Review blocked",
-        "Verification infrastructure failed",
-    ):
+    for prefix in BLOCK_REASONS:
         if str(r.get("error", "")).startswith(prefix):
             return prefix
     return label(r.get("failure_class") or r.get("category"), None)

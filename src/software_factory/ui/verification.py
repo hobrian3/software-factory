@@ -3,11 +3,85 @@
 import json
 import os
 import re
+from collections import Counter
 from itertools import islice
 from xml.etree import ElementTree
 
 from ..harness.requirements import outcomes
 from .summary import artifact, digest, label, number, read_file, state
+
+
+class _Inconsistent(ValueError):
+    """Only fixed, safe diagnostics may reach the viewer."""
+
+
+def _outcome(case):
+    markers = {
+        status
+        for tag, status in (
+            ("error", "error"),
+            ("failure", "failed"),
+            ("skipped", "skipped"),
+        )
+        if case.find(tag) is not None
+    }
+    status, result = case.get("status", "run"), case.get("result", "completed")
+    declared = {
+        "passed": "passed",
+        "failed": "failed",
+        "failure": "failed",
+        "skipped": "skipped",
+        "error": "error",
+        "notrun": "unexecuted",
+        "suppressed": "unexecuted",
+    }
+    markers.update(declared[v] for v in (status, result) if v in declared)
+    if len(markers) > 1:
+        raise _Inconsistent("Inconsistent report · contradictory case outcomes")
+    if markers and "passed" not in markers:
+        return markers.pop()
+    if status not in ("run", "passed") or result not in ("completed", "passed"):
+        return "unknown"
+    return "passed"
+
+
+def _suite(suite, tests, depth=0):
+    # Count the entire subtree, including cases beyond the display limit.
+    if depth > 32:
+        raise ValueError
+    counts = Counter()
+    for case in suite:
+        if case.tag in ("testsuite", "testsuites"):
+            counts.update(_suite(case, tests, depth + 1))
+        elif case.tag == "testcase":
+            if not case.get("name"):
+                raise ValueError
+            outcome = _outcome(case)
+            counts["tests"] += 1
+            counts[
+                {"failed": "failures", "error": "errors", "unexecuted": "disabled"}.get(
+                    outcome, outcome
+                )
+            ] += 1
+            if len(tests) < 200:
+                tests.append(
+                    dict(
+                        name=label(case.get("name"), "Hidden test identity"),
+                        suite=label(case.get("classname"), None),
+                        status=outcome,
+                        seconds=number(float(case.get("time", "-1"))),
+                        retry=label(case.get("retry"), None),
+                    )
+                )
+    for field in ("tests", "failures", "errors", "skipped", "disabled", "passed"):
+        value = suite.get(field)
+        if value is not None and (
+            not re.fullmatch("[0-9]+", value) or int(value) != counts[field]
+        ):
+            if field == "tests":
+                raise _Inconsistent("Incomplete report · case count mismatch")
+            raise _Inconsistent("Inconsistent report · outcome count mismatch")
+    return counts
 
 
 def junit(root, n, i, a, ref):
@@ -37,49 +111,32 @@ def junit(root, n, i, a, ref):
         xml = ElementTree.fromstring(raw.decode("utf-8"))
         if xml.tag not in ("testsuite", "testsuites"):
             raise ValueError
-        tests = []
-        for suite in xml.iter("testsuite"):
-            if "tests" in suite.attrib and int(suite.attrib["tests"]) != sum(
-                1 for _ in suite.iter("testcase")
+        for node in xml.iter():
+            if any(
+                node.get(flag, "").strip().lower() in ("true", "1")
+                for flag in ("truncated", "incomplete")
             ):
-                return [], "Incomplete report · case count mismatch"
-        for case in xml.iter("testcase"):
-            if len(tests) == 200:
-                return tests, "Showing first 200 cases"
-            if not case.get("name"):
-                raise ValueError
-            outcome = next(
-                (
-                    s
-                    for tag, s in (
-                        ("error", "error"),
-                        ("failure", "failed"),
-                        ("skipped", "skipped"),
-                    )
-                    if case.find(tag) is not None
-                ),
-                "unexecuted"
-                if case.get("status") == "notrun" or case.get("result") == "suppressed"
-                else "unknown"
-                if case.get("status", "run") not in ("run", "passed")
-                or case.get("result", "completed") != "completed"
-                else "passed",
-            )
-            tests.append(
-                dict(
-                    name=label(case.get("name"), "Hidden test identity"),
-                    suite=label(case.get("classname"), None),
-                    status=outcome,
-                    seconds=number(float(case.get("time", "-1"))),
-                    retry=label(case.get("retry"), None),
-                )
-            )
+                return [], "Incomplete report · truncated evidence"
+            for child in node:
+                tag = child.tag.rsplit("}", 1)[-1]
+                if tag in ("testcase", "testsuite", "testsuites"):
+                    if child.tag != tag or node.tag not in ("testsuite", "testsuites"):
+                        return [], "Inconsistent report · unexpected case structure"
+                elif tag in ("failure", "error", "skipped"):
+                    if child.tag != tag or node.tag != "testcase":
+                        return [], "Inconsistent report · unexpected outcome structure"
+        tests = []
+        counts = _suite(xml, tests)
+        if counts["tests"] > len(tests):
+            return tests, "Showing first 200 cases"
         return (
             tests,
             "JUnit · project-reported detail only"
             if tests
             else "Report contains no test cases",
         )
+    except _Inconsistent as exc:
+        return [], str(exc)
     except OSError:
         return [], "Recorded report missing"
     except (ValueError, ElementTree.ParseError, LookupError) as exc:

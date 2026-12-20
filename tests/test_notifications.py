@@ -360,3 +360,31 @@ def test_approved_names_only_and_frozen_digest(setup, monkeypatch):
     assert b"other.py" not in page + raw and b"replacement" not in page + raw
     path.unlink()
     assert n.saved(run.path, row["event"]) == [raw, page]
+
+
+@pytest.mark.parametrize("provider", ["slack", "teams"])
+@pytest.mark.parametrize("event", ["blocked", "attention"])
+def test_operator_block_separate_from_verification(setup, provider, event):
+    run, repo, _ = setup
+    finish(run, repo, "blocked", enroll=False)
+    run.report["error"] = (
+        "Missing executable or input file: /tmp/PRIVATE_input @channel"
+    )
+    run.save()
+    report = n.decision(run, "Fixture")
+    payload = n.render(report, provider, event)
+    if provider == "slack":
+        text = payload["text"]
+        assert text == payload["blocks"][0]["text"]["text"]
+    else:
+        text = "\n".join(
+            item["text"] for item in payload["attachments"][0]["content"]["body"]
+        )
+    assert "Blocker · Missing executable or input file" in text.splitlines()
+    assert "Verification · Independent acceptance #2 · failed" in text.splitlines()
+    assert all(
+        marker not in json.dumps(payload) for marker in ("/tmp/", "PRIVATE", "@channel")
+    )
+    report["reason"] = "Untrusted diagnostic"
+    fallback = json.dumps(n.render(report, provider, event))
+    assert "Untrusted diagnostic" not in fallback and "Reason unavailable" in fallback
