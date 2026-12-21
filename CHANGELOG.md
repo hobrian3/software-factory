@@ -2,6 +2,14 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.11.2 — Benchmark reporting resilience
+
+[Release notes](.github/releases/v0.11.2.md)
+
+- Keep malformed samples inspectable and suppress unsupported comparisons.
+- Use the same state-home selection for benchmarks and the CLI.
+- Resolve status dependencies from the existing snapshot and lead with current offline installation guidance.
+
 ## v0.11.1 — Operational evidence integrity
 
 [Release notes](.github/releases/v0.11.1.md)

@@ -377,7 +377,7 @@ Expect `verification_ready` to be true and `development passed`. A missing image
 
 Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, tar with gzip support, a SHA-256 utility and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
 
-Download the matching archive and `SHA256SUMS` from the [qualified v0.11.1 release](https://github.com/hobrian3/software-factory/releases/tag/v0.11.1). Choose `software-factory-0.11.1-offline-linux-amd64.tar.gz` for Linux x86_64 or `software-factory-0.11.1-offline-macos-arm64.tar.gz` for native Apple Silicon. From the download directory, set `archive` to the matching filename and run:
+Download the matching archive and `SHA256SUMS` from the [qualified v0.11.2 release](https://github.com/hobrian3/software-factory/releases/tag/v0.11.2). Choose `software-factory-0.11.2-offline-linux-amd64.tar.gz` for Linux x86_64 or `software-factory-0.11.2-offline-macos-arm64.tar.gz` for native Apple Silicon. From the download directory, set `archive` to the matching filename and run:
 
 ```sh
 grep -F "  $archive" SHA256SUMS | shasum -a 256 -c - &&
@@ -607,7 +607,7 @@ For **draft PRs**, use [GitHub onboarding](#github-draft-prs) separately. Standi
 
 ### Effectiveness
 
-Metrics count operational events, including separate candidate and repair failures. Rates use observations within each component and version. One run can contribute more than one event. Repository totals count distinct known repositories among affected observations. Since v0.11.1 the local identifier binds the resolved Git common directory and its filesystem identity. Aliases, linked worktrees and subprojects share a count. Separate clones count separately. Moving or replacing a checkout can change its identity.
+Metrics count operational events, including separate candidate and repair failures. Rates use observations within each component and version. One run can contribute more than one event. Repository totals count distinct known repositories among affected observations. Since v0.11.2 the local identifier binds the resolved Git common directory and its filesystem identity. Aliases, linked worktrees and subprojects share a count. Separate clones count separately. Moving or replacing a checkout can change its identity.
 
 Use `factory improvements --json inspect "$id"` to see each opaque project and repository identifier. A null repository ID means unknown. The `unattributed_observations` count includes legacy observations without a confirmed identity and events with no repository. These still contribute to occurrence counts. Analysis never infers a past identity from today's checkout or rewrites old project identifiers. Earlier test receipts remain in the history.
 

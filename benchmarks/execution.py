@@ -115,7 +115,7 @@ def machine():
         docker=tool("docker", "version", "--format", "{{.Server.Version}}"),
         images={
             tag: tool("docker", "image", "inspect", "--format", "{{.Id}}", tag)
-            for tag in ("python:3.12-slim", "software-factory-self:0.11.1")
+            for tag in ("python:3.12-slim", "software-factory-self:0.11.2")
         },
     )
     return info
@@ -293,29 +293,65 @@ def execute(case, mode, root, tools, iteration):
         return result
 
 
+def finite_number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def sample_duration(sample):
+    value = sample.get("seconds")
+    return finite_number(value) and value > 0
+
+
 def comparable_outcome(group):
-    fields = ("submitted", "completed", "passed", "blocked")
+    fields = ("submitted", "completed", "passed")
     signature = None
     for sample in group:
+        if not isinstance(sample, dict) or sample.get("errors") != []:
+            return None, "Missing or unsuccessful sample"
+        if not sample_duration(sample):
+            return None, "Missing or invalid sample duration"
         counts = tuple(sample.get(key) for key in fields)
-        seconds = sample.get("seconds")
-        if (
-            sample.get("errors") != []
-            or type(seconds) not in (float, int)
-            or not math.isfinite(seconds)
-            or seconds <= 0
-            or any(type(value) is not int or value < 0 for value in counts)
-        ):
-            return None
-        submitted, completed, passed, blocked = counts
+        if any(type(value) is not int or value < 0 for value in counts):
+            return None, "Missing or invalid outcome counts"
+        submitted, completed, passed = counts
+        blocked = sample.get("blocked")
+        # The worker records a rate. Earlier fixtures also use integer counts.
+        if type(blocked) is float and 0 <= blocked <= 1 and submitted:
+            try:
+                count = round(blocked * submitted)
+            except OverflowError:
+                return None, "Invalid blocked rate"
+            if count / submitted != blocked:
+                return None, "Invalid blocked rate"
+            blocked = count
+        if type(blocked) is not int or blocked < 0:
+            return None, "Missing or invalid outcome counts"
+        counts += (blocked,)
         if not (
             submitted == completed and 0 < completed and passed + blocked <= completed
         ):
-            return None
+            return None, "Incomplete or invalid outcomes"
         if signature is not None and signature != counts:
-            return None
+            return None, "Inconsistent outcomes across samples"
         signature = counts
-    return signature
+    return signature, None
+
+
+def json_diagnostics(value):
+    if isinstance(value, dict):
+        return {key: json_diagnostics(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_diagnostics(item) for item in value]
+    if type(value) is float and not math.isfinite(value):
+        return {"nonfinite_number": repr(value)}
+    return value
+
+
+def decode_sample(raw):
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return {"invalid_sample_json": raw}
 
 
 def summarize(samples):
@@ -325,19 +361,49 @@ def summarize(samples):
             summaries.setdefault((case, mode), []).append(r)
     rows = []
     for (case, mode), group in summaries.items():
-        valid = [r for r in group if not r["errors"]]
+        valid = [
+            r
+            for r in group
+            if isinstance(r, dict) and r.get("errors") == [] and sample_duration(r)
+        ]
+        outcome, gap = comparable_outcome(group)
         row = dict(
-            scenario=case, mode=mode, n=len(valid), errors=len(group) - len(valid)
+            scenario=case,
+            mode=mode,
+            n=len(valid),
+            errors=len(group) - len(valid),
+            outcomes=outcome,
         )
-        row["outcomes"] = comparable_outcome(group)
-        if row["outcomes"] is None:
-            row["comparison_gap"] = "Missing, invalid or inconsistent sample outcomes"
-        if valid and all(type(r.get("seconds")) in (int, float) for r in valid):
+        if gap:
+            row["comparison_gap"] = gap
+        if valid:
             durations = [r["seconds"] for r in valid]
             row.update(min_s=min(durations), max_s=max(durations))
-            for k, v in valid[0].items():
-                if type(v) in (int, float) and all(s.get(k) is not None for s in valid):
-                    row[k] = statistics.median(s[k] for s in valid)
+            outcome_fields = {"submitted", "completed", "passed", "blocked"}
+            measured = (
+                "seconds submitted completed passed blocked exit worker_cpu_pct host_cpu_pct "
+                "peak_rss_mb scratch_mb container_peak orphaned conflict_overlap_wait_s "
+                "verified_per_hour peak utilization outside_active_s initial_dispatch_s tail_s "
+                "implementation_calls reviewer_calls duplicate_tasks replays replay_matches "
+                "first_pass final_pass failed_check_rate avg_repairs queue_s latency_s"
+            ).split()
+            for key in measured:
+                value = valid[0].get(key)
+                values = [sample.get(key) for sample in valid]
+                if key == "blocked" and outcome is not None:
+                    row[key] = outcome[3] / outcome[0]
+                    continue
+                if (gap and key in outcome_fields) or not finite_number(value):
+                    continue
+                if all(finite_number(item) for item in values):
+                    try:
+                        median = statistics.median(values)
+                    except OverflowError:
+                        continue
+                    if finite_number(median):
+                        row[key] = median
+            if "seconds" not in row:
+                row.update(outcomes=None, comparison_gap="Duration median out of range")
         rows.append(row)
     for row in rows:
         case, mode = row["scenario"], row["mode"]
@@ -352,14 +418,21 @@ def summarize(samples):
                 and row["outcomes"] is not None
                 and base["outcomes"] == row["outcomes"]
             ):
-                speed = base["seconds"] / row["seconds"]
+                try:
+                    speed = base["seconds"] / row["seconds"]
+                except OverflowError:
+                    continue
+                if not finite_number(speed) or speed <= 0:
+                    continue
                 row["speedup_" + ref] = speed
                 if ref == "default":
                     row["efficiency"] = speed / (
                         int(MODES[mode][1]) if MODES[mode] else 1
                     )
                 elif case == "A":
-                    row["regression_pct"] = (1 / speed - 1) * 100
+                    regression = (1 / speed - 1) * 100
+                    if finite_number(regression):
+                        row["regression_pct"] = regression
     return sorted(rows, key=lambda r: (r["scenario"], r["mode"]))
 
 
@@ -371,7 +444,7 @@ def report(db, folder, session, compare=None):
             db.execute("SELECT metadata FROM sessions WHERE id=?", (key,)).fetchone()[0]
         )
         samples = [
-            (a, b, i, json.loads(r))
+            (a, b, i, decode_sample(r))
             for a, b, i, r in db.execute(
                 "SELECT scenario,mode,iteration,result FROM samples WHERE session=?",
                 (key,),
@@ -404,9 +477,16 @@ def report(db, folder, session, compare=None):
                     and row["outcomes"] is not None
                     and b["outcomes"] == row["outcomes"]
                 ):
-                    row["change_pct"] = 100 * (row["seconds"] / b["seconds"] - 1)
+                    try:
+                        change = 100 * (row["seconds"] / b["seconds"] - 1)
+                    except OverflowError:
+                        continue
+                    if finite_number(change):
+                        row["change_pct"] = change
         data["previous"] = compare
-    (folder / "results.json").write_text(json.dumps(data, indent=2))
+    (folder / "results.json").write_text(
+        json.dumps(json_diagnostics(data), indent=2, allow_nan=False)
+    )
     with (folder / "results.csv").open("w") as f:
         writer = csv.DictWriter(
             f, fieldnames=list(dict.fromkeys(k for row in rows for k in row))
@@ -512,7 +592,7 @@ def main():
         )
         host = machine()
         baseline, old, _ = install(root, "0.9.2", "v0.9.2", house)
-        candidate, new, source = install(root, "0.11.1", None, house)
+        candidate, new, source = install(root, "0.11.2", None, house)
         revision = git(ROOT, "rev-parse", args.self_ref + "^{commit}")
         setup(root, source, ROOT, revision)
         cap = min(4, host["cpu"], host["MemAvailable"] // (1024 * 1024))

@@ -116,8 +116,8 @@ def test_install_choices_and_offline_transfer():
         "### Published v0.6.0 installer"
     )[0]
     for target in ("linux-amd64", "macos-arm64"):
-        assert f"software-factory-0.11.1-offline-{target}.tar.gz" in current
-    assert "/releases/tag/v0.11.1" in current
+        assert f"software-factory-0.11.2-offline-{target}.tar.gz" in current
+    assert "/releases/tag/v0.11.2" in current
     assert "SHA256SUMS" in current
     procedure = reference.split("## Offline verification")[1].split(
         "## Offline installation"

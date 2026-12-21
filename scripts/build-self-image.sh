@@ -23,4 +23,4 @@ RUN python -m zipfile -e /tmp/*.whl /tmp/package && mv /tmp/package/*.dist-info 
 RUN python -c 'import pathlib, site; (pathlib.Path(site.getsitepackages()[0]) / "factory.pth").write_text("/app/src\n/deps\n")'
 ENV FACTORY_UPDATE_CHECK=0
 DOCKER
-docker build --pull=false -t software-factory-self:0.11.1 "$context"
+docker build --pull=false -t software-factory-self:0.11.2 "$context"
