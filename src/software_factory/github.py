@@ -45,15 +45,20 @@ def api(endpoint, payload=None, *, host="github.com"):
         )
         return json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, ValueError):
-        raise ValueError(
-            "GitHub request unavailable. Check gh authentication and reconcile the draft"
-        ) from None
+        message = "GitHub request unavailable. Check gh authentication"
+        if payload is not None:
+            message += (
+                ". Reconcile the issue"
+                if endpoint.endswith("/issues")
+                else ". Reconcile the draft"
+            )
+        raise ValueError(message) from None
 
 
 NAME = r"[a-z0-9][a-z0-9_.-]*"
 
 
-def location(repo):
+def location(repo, issue_home=None):
     root = (
         Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "software-factory"
     )
@@ -81,6 +86,12 @@ def location(repo):
     ):
         raise ValueError(
             "Use an operator-owned private GitHub approval directory (chmod 700)"
+        )
+    if issue_home is not None:
+        if not issue_home.is_absolute():
+            raise ValueError("Use an absolute private state home")
+        key += (
+            ".issues-" + hashlib.sha256(os.fsencode(issue_home.resolve())).hexdigest()
         )
     return root, directory / (key + ".json")
 
@@ -167,8 +178,8 @@ def branch(repo, base):
     return base
 
 
-def read(repo):
-    _, path = location(repo)
+def read(repo, *, issue_home=None):
+    _, path = location(repo, issue_home)
     raw = read_private(path)
     if raw is None:
         return None
@@ -188,33 +199,43 @@ def read(repo):
         raise ValueError("Invalid GitHub approval. Disable and reapprove") from None
 
 
-def recheck(repo, record):
-    if "approved_at" in record and read(repo) != record:
+def recheck(repo, record, *, issue_home=None):
+    if "approved_at" in record and read(repo, issue_home=issue_home) != record:
         raise ValueError("GitHub approval changed. Submit a new delivery")
     if not identity(repo, record["remote"]).items() <= record.items():
         raise ValueError("Remote changed. Renew GitHub approval")
     branch(repo, record["base"])
 
 
-def matches(plan, metadata):
+def matches(plan, metadata, *, issues=False):
     return (
-        metadata.get("id") == plan["repository_id"]
+        type(metadata.get("id")) is int
+        and metadata["id"] == plan["repository_id"]
         and metadata.get("default_branch") == plan["base"]
-        and metadata.get("permissions", {}).get("push") is True
+        and (
+            metadata.get("has_issues") is True
+            if issues
+            else metadata.get("permissions", {}).get("push") is True
+        )
         and not metadata.get("archived")
     )
 
 
-def inspect(repo, *, online=False, remote=None, approve=None, disable=False):
+def inspect(
+    repo, *, online=False, remote=None, approve=None, disable=False, issue_home=None
+):
     data = dict(approval="disabled", authentication="unchecked", permission="unchecked")
     try:
-        _, path = location(repo)
+        issues = issue_home is not None
+        if issues:
+            data["capability"] = "issues"
+        _, path = location(repo, issue_home)
         if disable:
             if approve or remote:
-                raise ValueError("Disable drafts separately")
+                raise ValueError("Disable each approval separately")
             path.unlink(missing_ok=True)
             return data
-        saved = read(repo)
+        saved = read(repo, issue_home=issue_home)
         if saved:
             data["approval"] = "renew_required"
         found = identity(repo, remote or (saved and saved["remote"]))
@@ -240,9 +261,11 @@ def inspect(repo, *, online=False, remote=None, approve=None, disable=False):
         record = dict(**found, base=base, repository_id=metadata["id"])
         if saved and not record.items() <= saved.items():
             data["approval"] = "renew_required"
-        if not matches(record, metadata):
+        if not matches(record, metadata, issues=issues):
+            if issues:
+                raise ValueError("Need an active repository with GitHub Issues enabled")
             raise ValueError("Need repository push permission on an active repository")
-        data["permission"] = "push"
+        data["permission"] = "issue_write_unverified" if issues else "push"
         if approve:
             if approve.lower() != data["proposal"]:
                 raise ValueError("Confirm the proposed HOST/OWNER/REPO exactly")

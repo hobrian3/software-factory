@@ -13,6 +13,8 @@ TARGET = "hobrian3/software-factory"
 
 
 class GitHub:
+    path = "processor.py"
+
     def __init__(self, repo):
         self.repo = repo
         self.base = git(repo, "rev-parse", "HEAD").decode().strip()
@@ -53,13 +55,13 @@ class GitHub:
         if route == "git/trees":
             assert len(payload["tree"]) == 1
             (change,) = payload["tree"]
-            assert change["path"] == "processor.py"
+            assert change["path"] == self.path
             # Compute the tree independently in a disposable repository.
             dest = self.repo.parent / "remote"
             if not dest.exists():
                 git(self.repo, "clone", "--no-local", str(self.repo), str(dest))
-            (dest / "processor.py").write_text(change["content"])
-            git(dest, "add", "processor.py")
+            (dest / self.path).write_text(change["content"])
+            git(dest, "add", self.path)
             return dict(sha=git(dest, "write-tree").decode().strip())
         if route == "git/commits":
             return dict(
@@ -365,3 +367,155 @@ def test_doctor_github_and_redaction(factory, remote, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(drafts.updates, "offline", lambda: True)
     assert "offline" in factory(*cmd, code=2)
+
+
+@pytest.mark.docker
+def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
+    """Real Docker. Stand-ins at provider and API boundaries, including a lost reply."""
+    from pathlib import Path
+
+    from software_factory import github, observations
+    from software_factory.workspace import revision
+
+    source = Path(__file__).resolve().parents[1]
+    repo = tmp_path / "factory"
+    path = "src/software_factory/discovery.py"
+    (repo / path).parent.mkdir(parents=True)
+    original = (source / path).read_text()
+    (repo / path).write_text(original)
+    git(repo, "init", "-b", "main")
+    git(repo, "remote", "add", "origin", "git@github.com:" + TARGET + ".git")
+
+    def commit():
+        git(repo, "add", ".")
+        git(
+            repo,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            "fixture",
+        )
+
+    commit()
+    remote = GitHub(repo)
+    remote.path = path
+    request = dict(
+        host="github.com",
+        target=TARGET,
+        remote="origin",
+        base="main",
+        approved_at="synthetic",
+        repository_id=1,
+    )
+    issues = []
+
+    def api(endpoint, payload=None, **kwargs):
+        if endpoint == "repos/" + TARGET:
+            return dict(
+                full_name=TARGET,
+                id=1,
+                has_issues=True,
+                default_branch="main",
+                permissions=dict(push=True),
+            )
+        if endpoint.endswith("/issues"):
+            issues.append(payload)
+            return dict(number=77)
+        return remote(endpoint, payload, **kwargs)
+
+    monkeypatch.setattr(github, "api", api)
+    monkeypatch.setattr(github, "read", lambda repo, **kwargs: request)
+    monkeypatch.setattr(drafts.updates, "offline", lambda: False)
+    new = original.replace(
+        'n.startswith("test_") and n.endswith(".py")',
+        '(n.startswith("test_") and n.endswith(".py")) or n.endswith("_test.py")',
+    )
+    monkeypatch.setattr(Codex, "version", "synthetic")
+    monkeypatch.setattr(
+        Codex,
+        "propose",
+        lambda *_: Proposal(summary="synthetic", files=[dict(path=path, content=new)]),
+    )
+
+    def review(self, record, *args, **kwargs):
+        assert record.candidate[path] == new and record.original[path] == original
+        return b'{"schema_version":1,"verdict":"passed","summary":"PRIVATE_REVIEW","findings":[]}'
+
+    monkeypatch.setattr(CodexReviewer, "review", review)
+    out = tmp_path / "state"
+    observations.event("onboarding", "unsupported", repo, out=out)
+    config = out / "improvements.toml"
+    config.write_text(
+        f'checkout="{repo}"\nintegration_ref="refs/heads/main"\ndestination="github.com/{TARGET}"\n'
+    )
+    config.chmod(0o600)
+    cmd = ("improvements", "--json")
+    (item,) = json.loads(factory(*cmd, "list"))
+    key = item["id"]
+    import shutil
+
+    external = tmp_path / "external"
+    external.mkdir()
+    for name in ("discovery.toml", "discovery_check.py", "discovery-check.toml"):
+        shutil.copy(source / "examples/self" / name, external)
+    profile = external / "discovery-check.toml"
+    profile.write_text(
+        profile.read_text().replace(
+            "software-factory-self:0.11.0", "software-factory-python:local"
+        )
+    )
+    factory(*cmd, "propose", key)
+    factory(
+        *cmd,
+        "approve",
+        key,
+        "--task",
+        external / "discovery.toml",
+        "--verification",
+        external / "discovery-check.toml",
+    )
+    factory(*cmd, "reproduce", key)
+    args = (
+        *cmd,
+        "implement",
+        key,
+        "--agent",
+        "codex",
+        "--review-agent",
+        "codex",
+        "--publish-draft",
+    )
+    factory(*args, code=2)
+    send = (*cmd, "issue", key, "--submit", "--authorized")
+    factory(*send, code=2)
+    config.write_text(config.read_text() + "drafts=true\nissues=true\n")
+    trusted = config.read_text()
+    config.write_text(trusted.replace(str(repo), str(tmp_path / "another")))
+    factory(*send, code=2)
+    config.write_text(trusted)
+    request["approved_at"] = "changed"
+    factory(*send, code=2)
+    request["approved_at"] = "synthetic"
+    assert not issues
+    factory(*cmd, "issue", key, "--submit", code=2)
+    factory(*send)
+    factory(*send, code=2)
+    assert len(issues) == 1 and str(repo) not in str(issues)
+    remote.fail = "pulls"
+    run = json.loads(factory(*args))["run_id"]
+    factory("worker")
+    assert json.loads(factory("inspect", run))["status"] == "passed"
+    assert revision(repo) == remote.base
+    for _ in range(2):
+        assert json.loads(factory("draft", run, "--submit"))["status"] == "submitted"
+    assert len(remote.prs) == 1 and "PRIVATE_REVIEW" not in str(remote.calls)
+    assert json.loads(factory(*cmd, "inspect", key))["status"] == "draft_created"
+    git(repo, "apply", str(out / run / "change.patch"))
+    commit()
+    factory(*cmd, "resolve", key)
+    assert json.loads(factory(*cmd, "inspect", key))["status"] == "resolved"
+    observations.event("onboarding", "unsupported", repo, out=out)
+    assert json.loads(factory(*cmd, "inspect", key))["status"] == "reopened"

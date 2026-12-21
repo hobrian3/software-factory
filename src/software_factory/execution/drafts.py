@@ -207,13 +207,41 @@ def submit(path, plan, changes, state):
             base=base,
             draft=True,
             title="Verified Factory change " + plan["tree"][:12],
-            body="Deterministic verification and enforced review passed. Human review required.",
+            body="Deterministic verification and enforced review passed. Human review required."
+            + (
+                " Factory improvement " + plan["improvement"]
+                if "improvement" in plan
+                else ""
+            ),
         ),
     )
     confirm(pr)
 
 
 def draft(run, *, send=False, preview=None):
+    if not send:
+        return _draft(run, preview=preview)
+    from ..observations import event
+
+    try:
+        state = _draft(run, send=True)
+    except Exception:
+        event(
+            "draft", "publication_failed", run.report.get("repo"), out=run.path.parent
+        )
+        raise
+    event(
+        "draft",
+        "submitted",
+        run.report.get("repo"),
+        success=True,
+        out=run.path.parent,
+        source="draft:" + run.path.name,
+    )
+    return state
+
+
+def _draft(run, *, send=False, preview=None):
     path = run.path / "draft.json"
     r = run.report
     request = r.get("draft_pr")
@@ -221,6 +249,12 @@ def draft(run, *, send=False, preview=None):
         raise ValueError("Requires an authorized delivery and online mode")
     with TemporaryDirectory() as tmp:
         plan, changes = candidate(run, Path(tmp))
+    if key := r.get("improvement_id"):
+        from ..improvements import active, publication
+
+        if not re.fullmatch("[a-f0-9]{20}", key):
+            raise ValueError("Improvement publication not approved")
+        plan["improvement"] = key
     repo = Path(r["repo"])
     plan.update(request or github.destination(repo, **preview))
     if not send:
@@ -234,6 +268,8 @@ def draft(run, *, send=False, preview=None):
         raise ValueError("Requires live delivery and live review")
     with (run.path.parent / "draft.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if key and publication(run.path.parent, "drafts", active(run)) != request:
+            raise ValueError("Improvement authorization changed")
         github.recheck(repo, request)
         state = (
             json.loads(path.read_text())

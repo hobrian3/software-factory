@@ -220,6 +220,9 @@ command=["python","-c","import processor"]
     metrics = json.loads(factory("metrics"))
     assert metrics["replay"]["matches"] == 1 and metrics["replay"]["unavailable"] == 1
     assert metrics["live"]["success_rate"] is None
+    for command in ("analyze", "metrics"):
+        summary = json.loads(factory("improvements", "--json", command))
+        assert summary["observations"] == 2
     assert (tmp_path / "unavailable/processor.py").read_text() == "dirty"
 
 

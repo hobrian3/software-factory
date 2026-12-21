@@ -180,6 +180,7 @@ def update(
     try:
         if rollback:
             dist.manage("rollback", from_cli=True)
+            dist.receipt("rollback", True)
             return
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp)
@@ -212,6 +213,7 @@ def update(
                 path.write_bytes(fetch(urls[name], 128 * 1024 * 1024, timeout=60))
                 root = unpack(path, sums, dest, wanted)
             dist.manage("upgrade", root, from_cli=True)
+            dist.receipt("upgrade", True)
     except (
         OSError,
         ValueError,
@@ -223,6 +225,9 @@ def update(
         EOFError,
         subprocess.CalledProcessError,
     ) as exc:
+        dist.receipt(
+            "rollback" if rollback else "verify" if check else "upgrade", False
+        )
         typer.echo(f"Update failed: {exc}", err=True)
         raise typer.Exit(1) from exc
 

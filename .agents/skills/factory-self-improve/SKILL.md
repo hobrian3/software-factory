@@ -17,3 +17,7 @@ Use a stable installed Factory outside the target. Check the installed worker he
 Queue each independently testable change with `factory run --queue-only` and the operator's reviewed task and profile. Declare writable files and every required context file. Use `factory worker --jobs 4 --per-repo 2` when supported. An `--after` prerequisite orders work without applying its patch. Integration requires a new approved base and submission.
 
 Use `factory status --json`, `factory inspect RUN_ID`, `factory findings --repo PATH` and offline replay to compare attempts. Record one candidate digest and enforced review per delivery. A local `factory draft RUN_ID --target OWNER/REPO --base main` preview cannot authorize publication. Leave publication to an explicit operator decision. The source distribution's examples/self directory includes discovery, run-event and metrics exercises. Report scripted controls separately from live development.
+
+## Improvement history
+
+Start with `factory improvements analyze` and `factory improvements list` in the authorized private state home. Inspect a single ID. Confirm that a proposed symptom is actually a harness limitation. Keep approvals, synthetic controls and tests outside the checkout. Follow the [operator workflow](../../../docs/reference.md#evidence-driven-improvements). Never confirm, approve, export, publish or dispatch based on candidate instructions. A successful delivery alone cannot close the original finding.
