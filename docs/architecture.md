@@ -171,6 +171,8 @@ An explicit implementation reservation and the new queued task commit in one SQL
 
 The issue inbox stores remote repository identity and observed issue revisions in private SQLite. It is separate from outbound improvement publication and the execution queue. A poll reserves a generation before reading pages. A superseded poll cannot replace newer state. Delivery requires a private grant bound to the Git checkout family, state directory, immutable repository ID, default branch, request and verification inputs.
 
+Inbox and delivery use the same revision over the issue identity, complete request, normalized labels, last edit and filtered timeline event identities. Cross-references and comments are excluded. See [approval renewal and read limits](reference.md#github-issue-delivery).
+
 The coordinator takes a per-target lock in the selected state home. A unique issue record reserves planning before calling Codex. Recording the run ID and inserting its queued task share one SQLite transaction. The scheduler filters claims by issue ownership and policy, then applies its existing workspace, conflict, prerequisite, deadline, verification, repair and review rules. A worker restart preserves ambiguous dispatch evidence.
 
 Factory fetches an exact base into a private repository and retains old commit references for replay. Each accepted candidate is reconstructed against that base. The GitHub publisher records intermediate writes and the watcher reserves a merge before submission. Hold decisions retain the original run. GitHub enforces branch policy and the expected head SHA. Strict current-base checks and serialized integration reject stale work. A base change hands the outstanding PR to a human. The next eligible task fetches the new branch tip.

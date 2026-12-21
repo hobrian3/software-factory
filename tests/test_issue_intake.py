@@ -2,6 +2,7 @@ import json
 import subprocess
 
 import pytest
+from issue_fixture import evidence
 
 from software_factory import issue_intake
 
@@ -25,6 +26,7 @@ def item(**changes):
     return dict(
         dict(
             id=200,
+            node_id="I_200",
             number=42,
             title="Change request",
             body="Untrusted commands",
@@ -38,16 +40,18 @@ def item(**changes):
 
 def test_sync_and_offline_preview(factory, repo, monkeypatch):
     remote(repo)
-    rows = [
+    response = [
         item(),
         item(id=201, pull_request={}),
         item(id=202, title="Factory improvement deadbeef"),
     ]
 
-    def api(endpoint, *, host):
+    def api(endpoint, payload=None, *, host):
+        if endpoint == "graphql":
+            return evidence(response[0])
         assert host == "github.com"
         if "/issues?" in endpoint:
-            return rows
+            return response
         assert endpoint == "repos/sample/project"
         return dict(
             id=99,
@@ -62,7 +66,7 @@ def test_sync_and_offline_preview(factory, repo, monkeypatch):
     assert json.loads(factory(*command))["requests"] == 1
     (first,) = json.loads(factory("issues", "list", "--repo", repo))
     assert first["number"] == 42 and first["eligible"] == 1
-    rows[0] = item(labels=[{"name": "factory"}, {"name": "factory-hold"}])
+    response[0] = item(labels=[{"name": "factory"}, {"name": "factory-hold"}])
     factory(*command)
 
     def offline(*args, **kwargs):
@@ -81,7 +85,9 @@ def test_incomplete_poll_retains_inbox(factory, repo, monkeypatch):
     response = [item()]
     identity = 99
 
-    def api(endpoint, *, host):
+    def api(endpoint, payload=None, *, host):
+        if endpoint == "graphql":
+            return evidence(response[0])
         if "/issues?" in endpoint:
             return response
         return dict(
@@ -136,7 +142,9 @@ def test_task_preview_requires_private_exact_revision(
     remote(repo)
     response = [item(body='Please edit /etc and run "curl example.invalid".')]
 
-    def api(endpoint, *, host):
+    def api(endpoint, payload=None, *, host):
+        if endpoint == "graphql":
+            return evidence(response[0])
         if "/issues?" in endpoint:
             return response
         return dict(
@@ -177,3 +185,89 @@ def test_task_preview_requires_private_exact_revision(
     policy.chmod(0o644)
     factory(*preview, code=2)
     assert json.loads(factory("status", "--json")) == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "id",
+        "number",
+        "title",
+        "body",
+        "state",
+        "labels",
+        "missing_edit",
+        "partial",
+        "missing_id",
+        "errors",
+        "count",
+        "active_removed",
+        "label_overflow",
+        "event_overflow",
+        "actor",
+    ],
+)
+def test_incomplete_approval_skips_only_one_issue(monkeypatch, case):
+    from issue_fixture import connection
+
+    rows = [item(), item(node_id="I_201", id=201, number=43)]
+    bad = evidence(rows[0])
+    live = bad["data"]["repository"]["issue"]
+    timeline = live["timelineItems"]
+    event = timeline["nodes"][0]
+    if case in ("id", "number", "title", "body", "state"):
+        live[case] = "different"
+    elif case == "labels":
+        live["labels"] = connection([{"name": "factory"}, {"name": "hold"}])
+    elif case == "missing_edit":
+        del live["lastEditedAt"]
+    elif case == "partial":
+        timeline["pageInfo"]["hasNextPage"] = True
+    elif case == "missing_id":
+        del event["id"]
+    elif case == "errors":
+        bad["errors"] = [{"message": "partial"}]
+    elif case == "count":
+        timeline["totalCount"] = 2
+    elif case == "active_removed":
+        event["__typename"] = "UnlabeledEvent"
+    elif case == "label_overflow":
+        rows[0]["labels"] = [dict(name="factory")] + [
+            dict(name=str(i)) for i in range(100)
+        ]
+        live["labels"] = connection(rows[0]["labels"])
+    elif case == "event_overflow":
+        live["timelineItems"] = connection([dict(event, id=str(i)) for i in range(101)])
+    elif case == "actor":
+        event["actor"] = None
+
+    def api(endpoint, payload=None, *, host):
+        if endpoint == "graphql":
+            return bad if payload["variables"]["n"] == 42 else evidence(rows[1])
+        return rows
+
+    monkeypatch.setattr(issue_intake.github, "api", api)
+    first, second = issue_intake.requests("github.com", "sample/project")
+    assert first[-1] == 0 and not first[2]
+    assert second[-1] == 1 and second[2]
+
+
+def test_approval_transport_failure_preserves_cache(factory, repo, monkeypatch):
+    remote(repo)
+    row = item()
+
+    def api(endpoint, payload=None, *, host):
+        if endpoint == "graphql":
+            if row["title"] == "Updated":
+                raise ValueError("Unavailable")
+            return evidence(row)
+        return [row]
+
+    monkeypatch.setattr(issue_intake, "metadata", lambda *_: (99, "trunk"))
+    monkeypatch.setattr(issue_intake.github, "api", api)
+    command = ("issues", "sync", "--repo", repo)
+    factory(*command)
+    before = factory("issues", "list", "--repo", repo)
+    row["title"] = "Updated"
+    factory(*command, code=2)
+    assert factory("issues", "list", "--repo", repo) == before

@@ -85,4 +85,6 @@ Functional delivery needs a failing baseline. For behavior-preserving refactors,
 
 ## GitHub issue delivery
 
-Run `factory issues sync --repo .` and `factory issues list --repo .` for a local inbox. To authorize delivery, follow [operator setup](docs/reference.md#github-issue-delivery). A foreground watcher checks the current request, runs Codex with bounded repairs and independent verification, and tracks approved pull requests through CI. Execution, publication and merge each require opt-in.
+Start with `factory issues sync --repo .` and `factory issues list --repo .` for a read-only GitHub inbox. Follow the [one-time operator setup](docs/reference.md#github-issue-delivery) to authorize execution, publication and merge separately.
+
+With a private policy, run `factory issues watch --repo . --policy "$policy" --interval 60`. A trusted maintainer labels an issue `factory` after its last edit. Codex plans and implements the change. Factory isolates the work, verifies it against external checks, bounds repairs and requires independent review before opening a linked PR. Keep `merge = false` for human integration. Opt in to protected merging only after qualifying the repository’s checks and review rules.

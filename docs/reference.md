@@ -672,6 +672,11 @@ Merge monitoring reads checks, pull requests, reviews, review threads, rules and
 branch protection (administration read). Use an identity subject to branch
 protection. Grant no bypass. Check enterprise support before enabling writes.
 
+[GitHub branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+is available on public repositories with GitHub Free. Private repositories
+require Pro, Team or Enterprise. If protection cannot be enforced or inspected,
+keep automatic merging disabled.
+
 ### One-time setup
 
 Choose a private directory outside every checkout. Prepare a reviewed external
@@ -718,13 +723,33 @@ checks = ["verify"]
 sensitive_paths = ["auth/"]
 ```
 
-A trusted maintainer applies `factory` after the latest edit. Alternatively
+Each sync makes one additional GraphQL read per imported issue. Allow read access
+to issue text, labels, label actors and timeline events. Verify these fields on
+your Enterprise version. Each authorization check reads fresh REST and GraphQL
+evidence. Size the polling interval for the issue count and API budget. More
+than 100 labels or 100 filtered events, conflicting snapshots or an unknown
+active label application or actor leave the issue ineligible. An empty revision
+indicates unavailable evidence. A transport failure retains the prior inbox.
+
+Comments and PR references can advance GitHub's activity timestamp without
+changing approval. Text edits, renames, label changes (including a temporary
+hold), closure, reopening and transfer invalidate earlier delivery evidence.
+After upgrade, sync again and inspect the current request before replacing
+an explicit revision. A stale explicit entry blocks maintainer fallback.
+Previous receipts and held PRs stay in place for manual review. Restarting
+the watcher cannot renew an approval or republish a held delivery.
+
+A trusted maintainer applies `factory` strictly after the latest edit. Alternatively
 use the exact issue ID and revision under `[approvals]`. Optional `[profiles]`
 entries map immutable issue IDs to private profile paths. Optional `[after]`
 entries map issue IDs to arrays of prerequisite issue numbers. Ordering waits
 for a passing delivery, while integration requires a refreshed base.
-Use disjoint paths for parallel tasks. An unclear plan or missing acceptance
-requires operator clarification.
+Set `batch` and `jobs` above one to admit and run independent issues together.
+The worker serializes overlapping writes and conflicting reads, including
+repository guidance. Integration runs serially. After a merge, Factory fetches
+the updated default branch into private storage. A peer verified on the old
+base needs human revalidation. An unclear plan or missing acceptance requires
+operator clarification.
 
 ### Daily operation
 
@@ -745,6 +770,21 @@ and resolved threads. Merge queues, unsupported rules, missing approval,
 sensitive changes and changed bases require human handling. Inspect the
 recorded reason and original run. Changes to policy or acceptance evidence
 invalidate the earlier grant. A stale PR needs fresh verification and review.
+
+### Protected merging
+
+Enable merge commits and require a PR. Require branches to be up to date,
+pin each required check to its GitHub App, enforce protection for administrators
+and require conversation resolution. Match `checks` to the exact job names.
+Use classic protection without additional active rulesets or a merge queue.
+Factory submits the verified head with the merge-commit method. It never
+approves its own work or uses an administrator override.
+
+With a PR review policy and no GitHub review decision, Factory requires an
+explicit zero approval count and both code-owner and last-push approval
+requirements disabled. A positive requirement needs an approved decision.
+A pending check waits. Failed checks, a return to draft or a required human
+decision leave the PR open. Inspect the hold before taking further action.
 
 ### Pause and recovery
 

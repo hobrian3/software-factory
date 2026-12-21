@@ -2,6 +2,7 @@ import json
 import shutil
 
 import pytest
+from issue_fixture import evidence
 
 from software_factory import issue_delivery as delivery
 from software_factory.workspace import git
@@ -18,6 +19,7 @@ class Remote:
         self.green = False
         self.issue = dict(
             id=81,
+            node_id="I_81",
             number=1,
             state="open",
             title="First",
@@ -29,18 +31,7 @@ class Remote:
     def api(self, endpoint, payload=None, *, host, method="POST"):
         assert host == "github.com"
         if endpoint == "graphql" and "lastEditedAt" in payload["query"]:
-            return dict(
-                data=dict(
-                    repository=dict(
-                        issue=dict(
-                            databaseId=self.issue["id"],
-                            title=self.issue["title"],
-                            body=self.issue["body"],
-                            lastEditedAt=None,
-                        )
-                    )
-                )
-            )
+            return evidence(self.issue)
         if endpoint == "graphql":
             return {
                 "data": {
@@ -69,15 +60,6 @@ class Remote:
             )
         if route.startswith("issues?"):
             return [self.issue]
-        if route.endswith("/events?per_page=100"):
-            return [
-                dict(
-                    event="labeled",
-                    label=dict(name="factory"),
-                    actor=dict(login="maintainer"),
-                    created_at="2",
-                )
-            ]
         if route.startswith("issues/"):
             return self.issue
         if route == "git/ref/heads/trunk":
@@ -135,6 +117,7 @@ class Remote:
                 mergeable=True,
                 mergeable_state="clean",
             )
+            self.issue["updated_at"] = "2026-01-01T00:01:00Z"
             self.pulls.append(self.pr)
             return self.pr
         if route.endswith("/merge"):
@@ -187,6 +170,13 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss):
 
     def api(endpoint, payload=None, **kwargs):
         result = remote.api(endpoint, payload, **kwargs)
+        if loss == "none" and endpoint.endswith("/protection"):
+            result["required_pull_request_reviews"] = dict(
+                required_approving_review_count=0,
+                require_code_owner_reviews=False,
+                require_last_push_approval=False,
+                dismiss_stale_reviews=True,
+            )
         if payload and endpoint.endswith("/" + loss) and not lost:
             lost.append(endpoint)
             raise ValueError("lost response")
@@ -236,6 +226,11 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss):
         )
     )
     policy.write_text(policy.read_text() + f'[profiles]\n82 = "{next_profile}"\n')
+    if loss in ("review", "merge"):
+        digest, _ = delivery.issue_intake.approval(
+            "github.com", "sample/project", remote.issue
+        )
+        policy.write_text(policy.read_text() + f'[approvals]\n81="{digest}"\n')
     policy.chmod(0o600)
     answers = iter([0, 1, 2])
 
@@ -269,15 +264,20 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss):
         return json.loads(factory("issues", "list", "--repo", repo))[-1]
 
     first = current()
+    factory(*cmd)
+    assert first["revision"] == current()["revision"]
+    assert len(remote.pulls) == 1 and current()["run"] == first["run"]
     if loss == "pulls":
         assert first["phase"] == "publication_uncertain"
         factory(*cmd)
         first = current()
     if loss == "review":
         assert first["phase"] == "held" and not remote.pr["draft"]
-        assert "human review" in first["reason"]
+        assert current()["reason"] == first["reason"] == "Ready for human review"
         return
     assert first["phase"] == "pending", first
+    if loss != "none":
+        assert current()["reason"] == "CI pending"
     assert len(json.loads(factory("inspect", first["run"]))["attempts"]) == 2
     if loss == "none":
         assert first["reason"] == "Waiting for required check"
@@ -317,7 +317,7 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss):
     factory(*cmd)
     assert len(remote.merges) == 1
     remote.number = 2
-    remote.issue.update(id=82, number=2, title="Second")
+    remote.issue.update(id=82, node_id="I_82", number=2, title="Second")
 
     factory(*cmd)
     second = current()
@@ -344,6 +344,14 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss):
         "queue",
         "hold",
         "unknown_protection",
+        "positive_count",
+        "boolean_count",
+        "missing_count",
+        "code_owners",
+        "last_push",
+        "unknown_owner_rule",
+        "unknown_push_rule",
+        "changes_requested",
         "head",
     ],
 )
@@ -384,6 +392,26 @@ def test_merge_gate_requires_complete_evidence(repo, monkeypatch, case):
                 result["required_status_checks"]["checks"].append(
                     dict(context="absent", app_id=25)
                 )
+            policy = result["required_pull_request_reviews"] = dict(
+                required_approving_review_count=0,
+                require_code_owner_reviews=False,
+                require_last_push_approval=False,
+                dismiss_stale_reviews=True,
+            )
+            if case == "positive_count":
+                policy["required_approving_review_count"] = 1
+            if case == "boolean_count":
+                policy["required_approving_review_count"] = False
+            if case == "missing_count":
+                del policy["required_approving_review_count"]
+            if case == "code_owners":
+                policy["require_code_owner_reviews"] = True
+            if case == "last_push":
+                policy["require_last_push_approval"] = True
+            if case == "unknown_owner_rule":
+                del policy["require_code_owner_reviews"]
+            if case == "unknown_push_rule":
+                del policy["require_last_push_approval"]
             if case == "unknown_protection":
                 del result["required_pull_request_reviews"]
         if "rules/branches/" in endpoint:
@@ -398,6 +426,8 @@ def test_merge_gate_requires_complete_evidence(repo, monkeypatch, case):
                 result["check_runs"][0]["conclusion"] = "failure"
         if endpoint == "graphql":
             review = result["data"]["repository"]["pullRequest"]
+            if case == "changes_requested":
+                review["reviewDecision"] = "CHANGES_REQUESTED"
             if case == "missing_review":
                 review["reviewDecision"] = "REVIEW_REQUIRED"
             if case == "unresolved":
@@ -437,13 +467,15 @@ def test_parallel_conflicts_and_combined_regression(
     remote = Remote(shutil.copytree(repo, tmp_path / "remote"))
     remote.green = True
     issues = [
-        dict(remote.issue, number=i, id=80 + i, title=name)
+        dict(remote.issue, number=i, id=80 + i, node_id=f"I_{80 + i}", title=name)
         for i, name in enumerate(["left", "right", "left"], 1)
     ]
 
     def api(endpoint, payload=None, **options):
         if "/issues?" in endpoint:
             return issues
+        if endpoint == "graphql" and "lastEditedAt" in payload["query"]:
+            return evidence(issues[payload["variables"]["n"] - 1])
         if "/issues/" in endpoint:
             remote.issue = issues[int(endpoint.split("/issues/")[1].split("/")[0]) - 1]
         return remote.api(endpoint, payload, **options)
@@ -654,7 +686,8 @@ def test_action_revalidates_current_authority(repo, monkeypatch, change):
 
     remote = Remote(repo)
     issue = remote.issue
-    digest = delivery.revision(issue)
+    monkeypatch.setattr(delivery.github, "api", remote.api)
+    digest, _ = delivery.issue_intake.approval("github.com", "sample/project", issue)
     row = dict(
         issue=81, number=1, revision=digest, grant_hash="saved", base=remote.base
     )
@@ -681,7 +714,7 @@ def test_action_revalidates_current_authority(repo, monkeypatch, change):
         issue["title"] = "Edited"
 
     def api(endpoint, payload=None, **kwargs):
-        assert payload is None
+        assert payload is None or endpoint == "graphql"
         result = remote.api(endpoint, payload, **kwargs)
         if change == "push" and endpoint == "repos/sample/project":
             result["permissions"]["push"] = False
@@ -710,3 +743,142 @@ def test_out_of_scope_plan_cannot_reserve_run():
             None,
             proposal,
         )
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "activity",
+        "same_second",
+        "rename_revert",
+        "hold_cycle",
+        "reopen",
+        "transfer_back",
+        "edit_revert",
+        "missing_actor",
+        "missing_event",
+        "legacy",
+        "long_body",
+    ],
+)
+def test_revision_continuity(repo, monkeypatch, explicit, change):
+    from types import SimpleNamespace
+
+    from issue_fixture import connection
+
+    remote = Remote(repo)
+    issue = remote.issue
+    issue["body"] = "x" * 66000
+    response = evidence(issue)
+    live = response["data"]["repository"]["issue"]
+
+    def api(endpoint, *args, **kwargs):
+        if endpoint == "graphql":
+            return response
+        return remote.api(endpoint, *args, **kwargs)
+
+    monkeypatch.setattr(delivery.github, "api", api)
+    monkeypatch.setattr(delivery.updates, "offline", lambda: False)
+    grant = SimpleNamespace(
+        host="github.com",
+        target="sample/project",
+        repository_id=99,
+        base="trunk",
+        execute=True,
+        publish=True,
+        maintainers=[] if explicit else ["maintainer"],
+        approvals={},
+    )
+    monkeypatch.setattr(delivery, "load", lambda *_: (grant, "saved"))
+    digest, _ = delivery.issue_intake.approval(grant.host, grant.target, issue)
+    if change == "legacy":
+        import hashlib
+
+        digest = hashlib.sha256(
+            json.dumps(
+                [issue["title"], issue["body"], ["factory"], issue["updated_at"]]
+            ).encode()
+        ).hexdigest()
+    row = dict(
+        issue=81, number=1, revision=digest, grant_hash="saved", base=remote.base
+    )
+    if explicit:
+        grant.approvals["81"] = digest
+    event = live["timelineItems"]["nodes"][0]
+    cycles = {
+        "rename_revert": ["RenamedTitleEvent", "RenamedTitleEvent"],
+        "reopen": ["ClosedEvent", "ReopenedEvent"],
+        "transfer_back": ["TransferredEvent", "TransferredEvent"],
+        "hold_cycle": ["LabeledEvent", "UnlabeledEvent"],
+        "same_second": ["UnlabeledEvent", "LabeledEvent"],
+    }
+    if change in cycles:
+        label = "factory" if change == "same_second" else "hold"
+        live["timelineItems"] = connection(
+            [event]
+            + [
+                dict(event, id=str(i), __typename=kind, label=dict(name=label))
+                for i, kind in enumerate(cycles[change])
+            ]
+        )
+    elif change == "edit_revert":
+        live["lastEditedAt"] = event["createdAt"]
+    elif change == "missing_actor":
+        event["actor"] = None
+    elif change == "missing_event":
+        live["timelineItems"] = connection([])
+    elif change == "long_body":
+        issue["body"] += "!"
+        live["body"] = issue["body"]
+    issue["updated_at"] = "2026-01-01T00:00:15Z"
+    if change == "activity":
+        assert (
+            delivery.validate(repo, None, None, grant, row, writing=True)["title"]
+            == "First"
+        )
+    else:
+        with pytest.raises(delivery.Hold):
+            delivery.validate(repo, None, None, grant, row, writing=True)
+    assert row["revision"] == digest and not remote.pulls
+
+
+@pytest.mark.parametrize("edit", ["01", "02", "03"])
+def test_label_after_edit_only(repo, monkeypatch, edit):
+    remote = Remote(repo)
+    response = evidence(remote.issue)
+    response["data"]["repository"]["issue"]["lastEditedAt"] = (
+        f"2026-01-01T00:00:{edit}Z"
+    )
+    monkeypatch.setattr(delivery.github, "api", lambda *args, **kwargs: response)
+    _, actor = delivery.issue_intake.approval(
+        "github.com", "sample/project", remote.issue
+    )
+    assert actor == ("maintainer" if edit == "01" else None)
+
+
+def test_explicit_approval_does_not_fall_back_to_label(repo, monkeypatch):
+    from types import SimpleNamespace
+
+    remote = Remote(repo)
+    monkeypatch.setattr(delivery.github, "api", remote.api)
+    monkeypatch.setattr(delivery.updates, "offline", lambda: False)
+    digest, _ = delivery.issue_intake.approval(
+        "github.com", "sample/project", remote.issue
+    )
+    grant = SimpleNamespace(
+        host="github.com",
+        target="sample/project",
+        repository_id=99,
+        base="trunk",
+        execute=True,
+        publish=True,
+        maintainers=["maintainer"],
+        approvals={"81": "obsolete"},
+    )
+    monkeypatch.setattr(delivery, "load", lambda *_: (grant, "saved"))
+    row = dict(
+        issue=81, number=1, revision=digest, grant_hash="saved", base=remote.base
+    )
+    with pytest.raises(delivery.Hold, match="Renew explicit"):
+        delivery.validate(repo, None, None, grant, row, writing=True)

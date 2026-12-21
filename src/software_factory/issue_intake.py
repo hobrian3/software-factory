@@ -7,6 +7,7 @@ import subprocess
 import time
 import tomllib
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 import typer
@@ -62,6 +63,122 @@ def metadata(host, target):
     return value["id"], value["default_branch"]
 
 
+class ApprovalError(ValueError):
+    """This issue lacks consistent, attributable approval evidence."""
+
+
+QUERY = """query($owner:String!, $name:String!, $n:Int!){
+  repository(owner:$owner,name:$name){issue(number:$n){
+    id number state title body lastEditedAt
+    labels(first:100){totalCount pageInfo{hasNextPage} nodes{name}}
+    timelineItems(first:100,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,
+      RENAMED_TITLE_EVENT,CLOSED_EVENT,REOPENED_EVENT,TRANSFERRED_EVENT]){
+      totalCount pageInfo{hasNextPage} nodes{
+        __typename ... on Node{id}
+        ... on LabeledEvent{createdAt actor{login} label{name}}
+        ... on UnlabeledEvent{label{name}}
+      }
+    }
+  }}
+}"""
+
+
+def complete(connection):
+    nodes = connection["nodes"]
+    if (
+        not isinstance(nodes, list)
+        or connection["pageInfo"]["hasNextPage"] is not False
+        or type(connection["totalCount"]) is not int
+        or connection["totalCount"] != len(nodes)
+        or len(nodes) > 100
+    ):
+        raise ApprovalError("Incomplete issue evidence")
+    return nodes
+
+
+def names(labels):
+    values = sorted(label["name"].lower() for label in labels)
+    if not all(values) or len(set(values)) != len(values):
+        raise ApprovalError("Inconsistent labels")
+    return values
+
+
+def instant(value):
+    stamp = datetime.fromisoformat(value)
+    if stamp.tzinfo is None:
+        raise ApprovalError("Missing approval timezone")
+    return stamp
+
+
+def approval(host, target, issue):
+    owner, name = target.split("/")
+    result = github.api(
+        "graphql",
+        dict(query=QUERY, variables=dict(owner=owner, name=name, n=issue["number"])),
+        host=host,
+    )
+    try:
+        live = result["data"]["repository"]["issue"]
+        labels = names(issue["labels"])
+        body = issue["body"] if issue["body"] is not None else ""
+        if (
+            "errors" in result
+            or not isinstance(issue["node_id"], str)
+            or not issue["node_id"]
+            or live["id"] != issue["node_id"]
+            or type(live["number"]) is not int
+            or live["number"] != issue["number"]
+            or live["state"] != "OPEN"
+            or issue["state"] != "open"
+            or live["title"] != issue["title"]
+            or live["body"] != body
+            or names(complete(live["labels"])) != labels
+            or LABEL not in labels
+        ):
+            raise ApprovalError("Issue identity or content changed")
+        edited = live["lastEditedAt"]
+        events = []
+        active = None
+        for event in complete(live["timelineItems"]):
+            kind, key = event["__typename"], event["id"]
+            if not isinstance(key, str) or not key:
+                raise ApprovalError("Missing lifecycle identity")
+            if kind in ("LabeledEvent", "UnlabeledEvent"):
+                if event["label"]["name"].lower() == LABEL:
+                    active = event if kind == "LabeledEvent" else None
+            elif kind not in (
+                "RenamedTitleEvent",
+                "ClosedEvent",
+                "ReopenedEvent",
+                "TransferredEvent",
+            ):
+                raise ApprovalError("Unknown lifecycle event")
+            events.append((kind, key))
+        if not active or len({key for _, key in events}) != len(events):
+            raise ApprovalError("Missing or ambiguous label application")
+        actor = active["actor"]["login"]
+        if not isinstance(actor, str) or not actor.strip():
+            raise ApprovalError("Missing label actor")
+        applied = instant(active["createdAt"])
+        current = edited is None or applied > instant(edited)
+        evidence = [
+            issue["id"],
+            live["id"],
+            issue["number"],
+            issue["title"],
+            body,
+            labels,
+            edited,
+            events,
+            actor,
+            active["createdAt"],
+        ]
+        revision = hashlib.sha256(json.dumps(evidence).encode()).hexdigest()
+        return revision, actor if current else None
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ApprovalError("Incomplete or inconsistent approval evidence") from exc
+
+
 def requests(host, target):
     seen = {}
     for page in range(1, 21):
@@ -101,16 +218,21 @@ def requests(host, target):
                 continue
             if row["id"] in seen:
                 raise ValueError("Issue listing changed during pagination. Retry sync")
-            revision = hashlib.sha256(
-                json.dumps([row["title"], body, labels, row["updated_at"]]).encode()
-            ).hexdigest()
+            try:
+                revision, _ = approval(host, target, row)
+            except ApprovalError:
+                # An incomplete item cannot authorize work. Transport failures
+                # propagate so a failed poll cannot replace the previous inbox.
+                revision = ""
             seen[row["id"]] = (
                 row["id"],
                 row["number"],
                 revision,
                 row["title"][:256],
                 body[:65536],
-                int(not {"hold", "factory-hold"}.intersection(labels)),
+                int(
+                    bool(revision) and not {"hold", "factory-hold"}.intersection(labels)
+                ),
             )
         if len(rows) < 100:
             return seen.values()

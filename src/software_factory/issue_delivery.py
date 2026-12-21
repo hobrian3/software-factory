@@ -243,15 +243,6 @@ def status(db, key):
     )
 
 
-def revision(issue):
-    labels = sorted({v["name"].lower() for v in issue["labels"]})
-    return hashlib.sha256(
-        json.dumps(
-            [issue["title"], issue.get("body") or "", labels, issue["updated_at"]]
-        ).encode()
-    ).hexdigest()
-
-
 def head(p):
     sha = github.api(f"repos/{p.target}/git/ref/heads/{p.base}", host=p.host)["object"][
         "sha"
@@ -290,8 +281,7 @@ def validate(repo, path, out, p, d, *, writing=False):
         issue["id"] == d["issue"]
         and issue["number"] == d["number"]
         and "pull_request" not in issue
-        and issue["state"] == "open"
-        and revision(issue) == d["revision"],
+        and issue["state"] == "open",
         "Issue changed or closed. Renew approval",
     )
     labels = {v["name"].lower() for v in issue["labels"]}
@@ -300,44 +290,18 @@ def validate(repo, path, out, p, d, *, writing=False):
         "Issue on hold",
     )
     require(head(p) == d["base"], "Base advanced. Human revalidation required")
-    if p.approvals.get(str(d["issue"])) != d["revision"]:
-        events = github.api(prefix + "/events?per_page=100", host=p.host)
+    try:
+        revision, maintainer = issue_intake.approval(p.host, p.target, issue)
+    except issue_intake.ApprovalError as exc:
+        raise Hold(str(exc)) from exc
+    require(revision == d["revision"], "Issue approval changed. Renew approval")
+    if str(d["issue"]) in p.approvals:
         require(
-            isinstance(events, list) and len(events) < 100, "Incomplete label history"
+            p.approvals[str(d["issue"])] == revision, "Renew explicit issue approval"
         )
-        actions = [
-            e
-            for e in events
-            if e["event"] in ("labeled", "unlabeled")
-            and e["label"]["name"].lower() == "factory"
-        ]
-        require(actions and actions[-1]["event"] == "labeled", "Missing label approval")
-        event = actions[-1]
-        owner, name = p.target.split("/")
-        response = github.api(
-            "graphql",
-            dict(
-                query="""query($owner:String!,$name:String!,$n:Int!){
-        repository(owner:$owner,name:$name){issue(number:$n){databaseId title body lastEditedAt}}}""",
-                variables=dict(owner=owner, name=name, n=d["number"]),
-            ),
-            host=p.host,
-        )
-        require("errors" not in response, "Issue edit history unavailable")
-        live = response["data"]["repository"]["issue"]
+    else:
         require(
-            live["databaseId"] == d["issue"]
-            and live["title"] == issue["title"]
-            and live["body"] == (issue.get("body") or ""),
-            "Issue identity changed",
-        )
-        require(
-            event["actor"]["login"] in p.maintainers
-            and (
-                live["lastEditedAt"] is None
-                or event["created_at"] > live["lastEditedAt"]
-            ),
-            "Maintainer must reapply factory after edits",
+            maintainer in p.maintainers, "Maintainer must reapply factory after edits"
         )
     require(same_grant(repo, path, out, p, d), "Policy changed during validation")
     return dict(title=issue["title"], body=(issue.get("body") or "")[:12000])
@@ -492,12 +456,18 @@ def checks(p, d, pr):
         review["headRefOid"] == d["head"] and review["baseRefOid"] == d["base"],
         "Review revision changed",
     )
+    # GitHub can require a PR but explicitly require zero approving reviews.
+    policy = protection.get("required_pull_request_reviews", "missing")
+    no_approval = policy is None or (
+        isinstance(policy, dict)
+        and type(policy.get("required_approving_review_count")) is int
+        and policy["required_approving_review_count"] == 0
+        and policy.get("require_code_owner_reviews") is False
+        and policy.get("require_last_push_approval") is False
+    )
     require(
         review["reviewDecision"] == "APPROVED"
-        or (
-            review["reviewDecision"] is None
-            and protection.get("required_pull_request_reviews", "missing") is None
-        ),
+        or (review["reviewDecision"] is None and no_approval),
         "Human approval required",
     )
     threads = review["reviewThreads"]
