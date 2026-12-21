@@ -22,6 +22,7 @@ from . import (
     findings,
     github,
     improvements,
+    issue_intake,
     observations,
     updates,
 )
@@ -56,6 +57,7 @@ from .workspace import git, revision, safe_file
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
 app.add_typer(improvements.app, name="improvements")
+app.add_typer(issue_intake.app, name="issues")
 app.command()(updates.update)
 evaluations = typer.Typer(
     help="Measure review quality against isolated reference cases."
@@ -82,7 +84,10 @@ def factory(ctx: typer.Context):
     """Generate and independently verify a local Git patch."""
     # These commands acquire protection after Typer handles their eager help.
     if ctx.invoked_subcommand not in ("update", "prepare", "doctor", "verify"):
-        protect(ctx, notify=ctx.invoked_subcommand not in ("draft", "improvements"))
+        protect(
+            ctx,
+            notify=ctx.invoked_subcommand not in ("draft", "improvements", "issues"),
+        )
 
 
 def protect(ctx, *, notify=False):

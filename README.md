@@ -82,3 +82,7 @@ Only `onboard --write` below writes target configuration. Commands can save priv
 Functional delivery needs a failing baseline. For behavior-preserving refactors, [verify and review your edits](docs/getting-started.md#everyday-workflows). Optional live review can incur charges even with scripted implementation.
 
 [Operator reference](docs/reference.md) · [Architecture](docs/architecture.md) · [Examples and recovery](examples/events/README.md) · [Upgrades](docs/reference.md#upgrades-and-rollback) · [Changelog](CHANGELOG.md) · [Contributing](AGENTS.md) · [License](LICENSE)
+
+## GitHub issue delivery
+
+Run `factory issues sync --repo .` and `factory issues list --repo .` for a local inbox. To authorize delivery, follow [operator setup](docs/reference.md#github-issue-delivery). A foreground watcher checks the current request, runs Codex with bounded repairs and independent verification, and tracks approved pull requests through CI. Execution, publication and merge each require opt-in.

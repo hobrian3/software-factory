@@ -105,8 +105,10 @@ def candidate(run, folder):
     ), changes
 
 
-def submit(path, plan, changes, state):
+def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
     def api(endpoint, payload=None):
+        if payload is not None and authorize:
+            authorize()
         return github.api(endpoint, payload, host=plan["host"])
 
     target, branch, base = plan["target"], plan["branch"], plan["base"]
@@ -119,7 +121,7 @@ def submit(path, plan, changes, state):
     def confirm(pr):
         if (
             state["status"] != "pr_uncertain"
-            or pr["draft"] is not True
+            or pr["draft"] is not (issue_body is None)
             or pr["head"]["ref"] != branch
             or pr["base"]["ref"] != base
             or pr["head"]["repo"]["full_name"].lower() != target.lower()
@@ -205,9 +207,10 @@ def submit(path, plan, changes, state):
         dict(
             head=branch,
             base=base,
-            draft=True,
+            draft=issue_body is None,
             title="Verified Factory change " + plan["tree"][:12],
-            body="Deterministic verification and enforced review passed. Human review required."
+            body=issue_body
+            or "Deterministic verification and enforced review passed. Human review required."
             + (
                 " Factory improvement " + plan["improvement"]
                 if "improvement" in plan

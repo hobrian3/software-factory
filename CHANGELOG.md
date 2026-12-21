@@ -2,6 +2,11 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.12.0 — GitHub issue delivery
+
+- Add a private issue inbox, scoped Codex deliveries, linked pull requests and optional protected integration.
+- [Release notes](.github/releases/v0.12.0.md)
+
 ## v0.11.2 — Benchmark reporting resilience
 
 [Release notes](.github/releases/v0.11.2.md)
