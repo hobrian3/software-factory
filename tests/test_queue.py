@@ -247,9 +247,16 @@ def test_status_json(factory, tmp_path):
         old.report["attempts"] = [{"feedback": "private"}, {}]
         old.transition("blocked", task_id="a spaced task", error="private")
         new = Run(out, db)
-        new.transition("queued", task_id="next")
+        new.transition("queued", task_id="next", after=[old.path.name, "missing"])
     assert json.loads(factory("status", "--json", "--out", out)) == [
-        dict(run_id=new.path.name, status="queued", task_id="next", attempt_count=0),
+        dict(
+            run_id=new.path.name,
+            status="queued",
+            task_id="next",
+            attempt_count=0,
+            after=[old.path.name, "missing"],
+            waiting_for={old.path.name: "blocked", "missing": "missing"},
+        ),
         dict(
             run_id=old.path.name,
             status="blocked",

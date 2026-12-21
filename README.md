@@ -32,7 +32,7 @@ flowchart LR
 
 [Install this checkout and prepare a check image](docs/getting-started.md#1-install-and-prepare-the-check-image). Use this checkout for cgroup v1 validation.
 
-Earlier versions have different requirements. See the [v0.6.0 wheel and v0.6.0 offline CLI](docs/reference.md#published-v060-installer), the v0.6.1 checkout and [v0.6.1 offline candidates](docs/reference.md#v061-release-targets).
+For a disconnected machine, use the [qualified offline installers](docs/reference.md#offline-installation).
 
 ## Use your own repository
 

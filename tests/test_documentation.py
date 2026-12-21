@@ -13,6 +13,7 @@ GUIDES = [
     for pattern in (
         "*.md",
         "docs/*.md",
+        "benchmarks/*.md",
         "scripts/offline/*.md",
         "examples/*/*.md",
         ".agents/skills/*/SKILL.md",
@@ -109,14 +110,15 @@ def test_reusable_demo(tmp_path):
 
 def test_install_choices_and_offline_transfer():
     readme = (ROOT / "README.md").read_text()
-    for choice in (
-        "v0.6.0 wheel",
-        "v0.6.0 offline CLI",
-        "v0.6.1 checkout",
-        "v0.6.1 offline candidates",
-    ):
-        assert choice in readme
+    assert "docs/reference.md#offline-installation" in readme
     reference = (ROOT / "docs/reference.md").read_text()
+    current = reference.split("## Offline installation")[1].split(
+        "### Published v0.6.0 installer"
+    )[0]
+    for target in ("linux-amd64", "macos-arm64"):
+        assert f"software-factory-0.11.2-offline-{target}.tar.gz" in current
+    assert "/releases/tag/v0.11.2" in current
+    assert "SHA256SUMS" in current
     procedure = reference.split("## Offline verification")[1].split(
         "## Offline installation"
     )[0]
