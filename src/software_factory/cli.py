@@ -36,7 +36,7 @@ from .execution.git_review import prepare_git
 from .execution.repair import authorize
 from .execution.review import evaluate, review_once
 from .execution.review_policy import latest_decision
-from .execution.worker import drain, waiting
+from .execution.worker import drain
 from .harness.config import (
     PRESETS,
     Harness,
@@ -410,13 +410,16 @@ def status(
             coalesce(json_array_length(report, '$.attempts'), 0) AS attempt_count
             ,json_extract(report, '$.after') AS dependencies
             FROM tasks ORDER BY rowid DESC""")
-        summaries = []
-        for row in rows:
-            item = dict(row)
+        summaries = [dict(row) for row in rows]
+        statuses = {item["run_id"]: item["status"] for item in summaries}
+        for item in summaries:
             if deps := item.pop("dependencies"):
                 item["after"] = json.loads(deps)
-                item["waiting_for"] = waiting(db, item["after"])
-            summaries.append(item)
+                item["waiting_for"] = {
+                    key: statuses.get(key, "missing")
+                    for key in item["after"]
+                    if statuses.get(key) != "passed"
+                }
         if as_json:
             typer.echo(json.dumps(summaries))
             return

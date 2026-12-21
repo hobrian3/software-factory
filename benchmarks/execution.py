@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 import platform
 import pstats
@@ -292,6 +293,31 @@ def execute(case, mode, root, tools, iteration):
         return result
 
 
+def comparable_outcome(group):
+    fields = ("submitted", "completed", "passed", "blocked")
+    signature = None
+    for sample in group:
+        counts = tuple(sample.get(key) for key in fields)
+        seconds = sample.get("seconds")
+        if (
+            sample.get("errors") != []
+            or type(seconds) not in (float, int)
+            or not math.isfinite(seconds)
+            or seconds <= 0
+            or any(type(value) is not int or value < 0 for value in counts)
+        ):
+            return None
+        submitted, completed, passed, blocked = counts
+        if not (
+            submitted == completed and 0 < completed and passed + blocked <= completed
+        ):
+            return None
+        if signature is not None and signature != counts:
+            return None
+        signature = counts
+    return signature
+
+
 def summarize(samples):
     summaries = {}
     for case, mode, i, r in samples:
@@ -303,7 +329,10 @@ def summarize(samples):
         row = dict(
             scenario=case, mode=mode, n=len(valid), errors=len(group) - len(valid)
         )
-        if valid:
+        row["outcomes"] = comparable_outcome(group)
+        if row["outcomes"] is None:
+            row["comparison_gap"] = "Missing, invalid or inconsistent sample outcomes"
+        if valid and all(type(r.get("seconds")) in (int, float) for r in valid):
             durations = [r["seconds"] for r in valid]
             row.update(min_s=min(durations), max_s=max(durations))
             for k, v in valid[0].items():
@@ -318,7 +347,11 @@ def summarize(samples):
             base = next(
                 (b for b in rows if b["scenario"] == case and b["mode"] == ref), None
             )
-            if base and not base["errors"] and base["passed"] == row["passed"]:
+            if (
+                base
+                and row["outcomes"] is not None
+                and base["outcomes"] == row["outcomes"]
+            ):
                 speed = base["seconds"] / row["seconds"]
                 row["speedup_" + ref] = speed
                 if ref == "default":
@@ -368,7 +401,8 @@ def report(db, folder, session, compare=None):
                     and b["mode"] == row["mode"]
                     and not b["errors"]
                     and not row["errors"]
-                    and b.get("passed") == row.get("passed")
+                    and row["outcomes"] is not None
+                    and b["outcomes"] == row["outcomes"]
                 ):
                     row["change_pct"] = 100 * (row["seconds"] / b["seconds"] - 1)
         data["previous"] = compare
@@ -396,6 +430,9 @@ def report(db, folder, session, compare=None):
         lines.append("| " + " | ".join(fmt(row.get(k, "—")) for k in columns) + " |")
     lines += ["", "## Observations", "", *data["metadata"]["limitations"]]
     for r in rows:
+        if gap := r.get("comparison_gap"):
+            if r["mode"] != "probe":
+                lines.append(f"- {r['scenario']} {r['mode']}: {gap}.")
         if r["errors"] or max(r.get("regression_pct", 0), r.get("change_pct", 0)) > 0:
             lines.append(
                 f"- Inspect {r['scenario']} {r['mode']} for invalid samples or increased median latency."
@@ -418,7 +455,9 @@ def main():
     home = (
         Path(
             os.environ.get(
-                "FACTORY_HOME", Path.home() / ".local/state/software-factory"
+                "FACTORY_HOME",
+                Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+                / "software-factory",
             )
         ).resolve()
         / "benchmarks"
