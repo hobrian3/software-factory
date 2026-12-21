@@ -16,7 +16,15 @@ from uuid import uuid4
 
 import typer
 
-from . import dependencies, distribution, findings, github, updates
+from . import (
+    dependencies,
+    distribution,
+    findings,
+    github,
+    improvements,
+    observations,
+    updates,
+)
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Preparation, Run, connect, now, write
@@ -47,6 +55,7 @@ from .workspace import git, revision, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
+app.add_typer(improvements.app, name="improvements")
 app.command()(updates.update)
 evaluations = typer.Typer(
     help="Measure review quality against isolated reference cases."
@@ -73,7 +82,7 @@ def factory(ctx: typer.Context):
     """Generate and independently verify a local Git patch."""
     # These commands acquire protection after Typer handles their eager help.
     if ctx.invoked_subcommand not in ("update", "prepare", "doctor", "verify"):
-        protect(ctx, notify=ctx.invoked_subcommand != "draft")
+        protect(ctx, notify=ctx.invoked_subcommand not in ("draft", "improvements"))
 
 
 def protect(ctx, *, notify=False):
@@ -228,6 +237,7 @@ def run(
     out: Output = DEFAULT,
 ):
     """Submit committed HEAD and drain the queue unless --queue-only."""
+    submitted = False
     try:
         request = None
         if draft_pr is not None and no_draft_pr:
@@ -346,6 +356,7 @@ def run(
                 run_timeout_seconds=timeout,
                 agent_timeout_seconds=agent_timeout,
             )
+            submitted = True
             typer.echo(f"Queued {record.path.name} at committed HEAD {base}")
             if warning:
                 typer.echo(
@@ -356,6 +367,8 @@ def run(
                 drain(out, db)
             outcome(Run.load(out, db, record.path.name))
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        if not submitted:
+            observations.event("submission", "invalid_submission", repo, out=out)
         raise typer.BadParameter(error_message(exc)) from exc
 
 
@@ -792,6 +805,7 @@ def replay(
                         else reverify(Run.load(out, db, run_id))
                     )
         finally:
+            out.mkdir(mode=0o700, parents=True, exist_ok=True)
             directory = out / "replays"
             directory.mkdir(parents=True, mode=0o700, exist_ok=True)
             write(directory / (uuid4().hex + ".json"), result)
@@ -836,6 +850,7 @@ def resume(
             )
             outcome(Run.load(out, db, run_id))
         except ValueError as exc:
+            observations.event("resume", "resume_rejected", out=out)
             raise typer.BadParameter(error_message(exc)) from exc
 
 
@@ -926,12 +941,19 @@ def onboard(
             approve=approve_drafts,
             disable=disable_drafts,
         )
-        typer.echo(json.dumps(info, indent=2))
         if (github_check or approve_drafts or disable_drafts) and info["github"].get(
             "issue"
         ):
+            observations.event("onboarding", "github_configuration", repo)
+            typer.echo(json.dumps(info, indent=2))
             raise typer.Exit(2)
+        ready = bool(info.get("capabilities") or info["commands"])
+        observations.event(
+            "onboarding", "configured" if ready else "unsupported", repo, success=ready
+        )
+        typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        observations.event("onboarding", "invalid_configuration", repo)
         raise typer.BadParameter(error_message(exc)) from exc
 
 
@@ -1028,6 +1050,7 @@ def verify_image(
         raise typer.BadParameter("Keep state outside the repository")
     with operation("Image verification", as_json=True), closing(connect(out)) as db:
         result = final_image.record(db, repo, revision(repo), image, verification)
+    observations.capture(out, observations.image, result)
     typer.echo(json.dumps(result, indent=2))
     if result["status"] != "passed":
         raise typer.Exit(2 if result["status"] == "blocked" else 1)

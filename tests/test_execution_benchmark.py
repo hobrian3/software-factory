@@ -52,3 +52,21 @@ def test_private_history(bench, tmp_path):
     with pytest.raises(ValueError, match="Incompatible"):
         bench.report(db, tmp_path / "comparison", "two", "one")
     db.close()
+
+
+def test_self_image_matches_builder():
+    import tomllib
+
+    root = Path(__file__).parents[1]
+    image = (
+        "software-factory-self:"
+        + tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    )
+    for filename in [
+        "scripts/build-self-image.sh",
+        "benchmarks/execution.py",
+        ".factory/config.toml",
+        "examples/self/metrics-check.toml",
+        "examples/self/discovery-check.toml",
+    ]:
+        assert image in (root / filename).read_text()

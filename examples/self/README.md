@@ -30,7 +30,7 @@ factory status --json
 factory findings --repo "$LAB/target"
 ```
 
-Preload `software-factory-self:0.10.0` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. Only external acceptance decides delivery.
+Preload `software-factory-self:0.11.0` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. Only external acceptance decides delivery.
 
 Each task changes one module. Discovery recognizes suffix tests, events record the originating run ID and metrics rejects negative samples. The acceptance checks run outside the target and examine JSON from Docker. Fixture proposals and passing review responses are scripted controls. Human or live independent review remains necessary for real changes. To exercise serialization, queue discovery twice. To exercise ordering, append `--after RUN_ID` for each prerequisite to another queued submission. No preceding patch is integrated.
 
@@ -43,3 +43,18 @@ factory draft "$RUN_ID" --target hobrian3/software-factory --base main
 ```
 
 To onboard another repository, check its origin, committed revision, guidance, dependency image and CI. Write separate single-purpose task files with exact writable paths and explicit context. Place trusted checks and credentials outside the target. Verify a failing baseline and passing control for each task. See the [operator guide](../../docs/reference.md#github-draft-prs) for optional live submission. Keep scripted controls offline.
+
+## Improvement demonstrations
+
+Run the following isolated controls from a trusted v0.11.0 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
+
+```sh
+env -u UV_OFFLINE .venv/bin/pytest -q tests/test_dependencies.py::test_nexus_preparation_history
+uv run --offline pytest -q tests/test_parallel.py::test_abandoned_claim_and_ambiguous_repair
+uv run --offline pytest -q tests/test_improvements.py::test_benchmark_delay
+uv run --offline pytest -q tests/test_improvements.py::test_unavailable_engine
+uv run --offline pytest -q tests/test_improvements.py::test_migration_and_concurrency
+uv run --offline pytest -q tests/test_drafts.py::test_factory_improvement_scripted_endpoint
+```
+
+The Nexus fixture exercises the historical path boundary under intentionally missing approval and then approves the sibling directory. Modern rejection is expected policy. The timing control supplies synthetic warm samples. The concurrency control supplies three synthetic project identities. The full workflow exercises the discovery module in a committed miniature checkout, including a lost draft response, recheck and recurrence.

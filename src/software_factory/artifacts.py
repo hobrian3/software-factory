@@ -45,20 +45,21 @@ class Preparation:
                 project_id TEXT, tool TEXT, stage TEXT, outcome TEXT,
                 reason TEXT, elapsed_ms INTEGER
             )""")
-            db.execute(
-                "INSERT INTO preparations VALUES (?,?,?,?,?,?,?,?,?)",
-                (
-                    uuid4().hex,
-                    now(),
-                    version("software-factory"),
-                    project_id,
-                    tool,
-                    self.stage,
-                    outcome,
-                    reason,
-                    elapsed,
-                ),
+            row = (
+                uuid4().hex,
+                now(),
+                version("software-factory"),
+                project_id,
+                tool,
+                self.stage,
+                outcome,
+                reason,
+                elapsed,
             )
+            db.execute("INSERT INTO preparations VALUES (?,?,?,?,?,?,?,?,?)", row)
+        from . import observations
+
+        observations.capture(out, observations.preparation, row)
 
 
 def publish(out, db, key):
@@ -233,6 +234,14 @@ class Run:
             self.db.execute("INSERT OR IGNORE INTO pending_reports VALUES(?)", (key,))
         self._saved = data
         publish(self.path.parent, self.db, key)
+        if self.report["status"] in {"passed", "blocked", "failed"}:
+            from . import observations
+
+            observations.capture(
+                self.path.parent,
+                observations.report,
+                self.report,
+            )
 
     def transition(self, status, **details):
         self.path.mkdir(mode=0o700, exist_ok=True)

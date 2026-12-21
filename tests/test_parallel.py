@@ -184,6 +184,12 @@ def test_abandoned_claim_and_ambiguous_repair(queue, tmp_path, factory):
         "resume", queue[0], code=3
     )
     report = json.loads(factory("inspect", queue[0]))
+    improvements = json.loads(factory("improvements", "--json", "list"))
+    assert any(
+        i["reason"] == "worker_interrupted"
+        and i["category"] == "OPERATOR_ACTION_REQUIRED"
+        for i in improvements
+    )
     assert report["repair_budget"]["used"] == 0
     assert report["agent_calls"] == [{"attempt": 2}]
     assert all("generating" not in events(tmp_path, k) for k in queue)
@@ -547,7 +553,7 @@ def test_self_development_controls(factory, repo, example, tmp_path):
         profile.write_text(
             (source / check)
             .read_text()
-            .replace("software-factory-self:0.10.0", "software-factory-python:local")
+            .replace("software-factory-self:0.11.0", "software-factory-python:local")
         )
         tests = "test_events.py" if task == "events" else f"{task}_check.py"
         shutil.copy(source / tests, tmp_path / tests)

@@ -593,6 +593,19 @@ def test_nexus_preparation_history(tmp_path, monkeypatch):
 
         prepare("pip", 2)
         assert requests == ["/repository/python/simple/example-dep/"]
+        cli = [Path(sys.executable).with_name("factory"), "improvements", "--json"]
+        for _ in range(2):
+            subprocess.run([*cli, "analyze"], check=True, capture_output=True)
+        (candidate,) = json.loads(subprocess.check_output([*cli, "list"]))
+        assert candidate["occurrences"] == 1
+        assert candidate["category"] == "FACTORY_FEATURE_GAP"
+        proposed = json.loads(
+            subprocess.check_output([*cli, "propose", candidate["id"]])
+        )
+        assert (
+            "approved hashed wheel"
+            in proposed["history"][-1]["detail"]["specification"]["expected"]
+        )
         approve_packages(profile)
         for tool in ("pip", "uv"):
             image = f"factory-deps:{tool}-{suffix}"

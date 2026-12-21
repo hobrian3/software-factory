@@ -527,3 +527,62 @@ first. The parent of the uv tools directory must be writable and on the same fil
 For a manual checkout installation or incompatible runtime, preserve newer state
 separately and reinstall the old wheel with matching dependencies and state backup.
 Never edit recorded versions or digests to force replay.
+
+## Evidence-driven improvements
+
+Use one private, absolute FACTORY_HOME per authorized trust domain, outside every target. Keep separate XDG_CONFIG_HOME directories for corporate and personal work. Protect each directory with mode 700. Never point a personal installation at corporate state. This workflow has no background sender or model.
+
+### Triage
+
+```sh
+factory improvements analyze
+factory improvements list --priority P1
+factory improvements list --status proposed
+factory improvements --json metrics
+factory improvements inspect "$id"
+factory improvements propose "$id"
+```
+
+Set `id` to a listed improvement ID. Group options such as `--json` and `--out` go before the subcommand. Terminal outcomes, preparation attempts and operator errors are collected without prompting. Analyze imports retained task, preparation, image, replay and compatible benchmark records. Run it again after a storage interruption or a benchmark. It never reruns a task. Historical mutable reports cannot restore overwritten states. The standalone installer stages sanitized receipts in the installations directory. The improvements CLI imports them without making the installer migrate an older database. Replay continues to write only its own JSON files. List, metrics and analyze index these automatically, keeping insufficient evidence separate from mismatches. Failures before argument parsing or without accessible state remain outside collection.
+
+Inspect shows private history, confidence and action. Priority is a triage aid. An operator-confirmed integrity incident remains P0 even once. Confirmed misclassification or recurrent interruption, compatibility and verification risks are P1. Other frequent, blocking, performance and support observations are P2. Remaining unconfirmed symptoms are P3. Ties favor broader impact, frequency, blocks and measured duration. Durations include failed work that might be reusable. A registry prefix denial may simply need explicit configuration. Check operator settings before proposing a product change.
+
+Use `factory improvements confirm integrity` or `factory improvements confirm misclassification` only after independent operator assessment. Each confirmation is a distinct operator report unless you supply the same generic `--signature`. Only its digest is retained. For other cases, retain unknown causes. A proposal is a deterministic specification outline with a synthetic procedure. It cannot prove a cause. Review every suggested control. Use `factory improvements dismiss "$id"` or `factory improvements reopen "$id"` for triage. Reopening requires a new proposal and approval.
+
+### Local correction
+
+Use a trusted installed harness outside the target and a separate committed development checkout. Create a private mode-600 file at `$FACTORY_HOME/improvements.toml`. Replace the example checkout with an absolute canonical path. Set the integration ref to an independently maintained branch, never a candidate branch.
+
+```toml
+checkout = "/absolute/path/to/software-factory-development"
+integration_ref = "refs/remotes/origin/main"
+destination = "github.com/hobrian3/software-factory"
+issues = false
+drafts = false
+```
+
+After reviewing the proposal, prepare the [task](architecture.md#task-contract), versionless Python verification profile and its independent Python tests outside the target. These tests run in the trusted harness and must come from the operator. Use only synthetic inputs, a failing example exercising the original symptom, a passing control and relevant historical checks. The operator must check semantic relevance. This first workflow supports Python black-box acceptance with optional project checks. Versioned data and browser harnesses remain available through regular delivery. Approval generates a task from the reviewed scope and criteria and freezes the profile, suite, base and Docker image ID.
+
+```sh
+factory improvements approve "$id" --task "$task" --verification "$profile"
+factory improvements reproduce "$id"
+factory improvements implement "$id" --fixtures "$proposals" --review-fixtures "$reviews" --retries 1
+factory worker --jobs 4 --per-repo 2
+factory improvements inspect "$id"
+factory inspect "$run_id"
+FACTORY_OFFLINE=1 factory replay "$run_id"
+```
+
+The implementation command queues exactly one delivery. Scripted fixtures are test controls. For a separately authorized live run, replace both fixture options with explicit `--agent` and `--review-agent` choices. Live providers may receive the selected target context. Never select them for restricted material without approval. Each implementation has zero retries by default and a maximum of two. Blocked work retains its existing run ID. Dismissing a blocked or superseded implementation prevents stale resume and publication. Investigate uncertain dispatch before using the normal resume procedure. A failed implementation needs explicit reopening and renewed approval. Neither observations nor worker restarts enqueue another improvement.
+
+The next improvement command reconciles a finished run. After independent integration use `factory improvements resolve "$id"`. This compares the trusted local ref with the exact verified Git tree and ancestry, validates enforced review and reruns the frozen suite including project checks. It never fetches or integrates code. Refresh your local integration ref independently. A branch containing additional changes needs separate verification. A later matching observation reopens the finding.
+
+### Optional external actions
+
+Everything stays local by default. Inspect the full private record first. After organizational approval, `factory improvements export "$id" --authorized` prints a generic allowlisted specification. Review the output before transferring it. No source, raw evidence, original task, paths or credentials are included. Do not copy a state directory between domains.
+
+Use [GitHub onboarding](#github-draft-prs) for the exact checkout before approving an improvement destined for publication. Changing the checkout, destination or approval requires a new approval cycle. Both use the existing private approval and recheck repository identity. Set only the approved publication modes. Preview an issue locally with `factory improvements issue "$id"`. Adding `--submit --authorized` sends that summary to the approved repository after reproduction. An uncertain issue reservation prevents repeat sends. Inspect GitHub manually if a response is lost. For a live delivery only, adding `--publish-draft` to implementation explicitly authorizes publishing candidate files after verification and review. Inspect the task scope and target workflows first. A standing draft approval alone does not opt improvements in. Use the existing draft command for preview and reconciliation. No automatic merge or release follows.
+
+### Effectiveness
+
+Metrics count operational events, including separate candidate and repair failures. Rates use observations within each component and version. One run can contribute more than one event. Repository counts use opaque checkout or preparation project identifiers, so aliases and subprojects can affect counts. Recurrence uses observed reopenings per resolution. Timing starts at first observation. Missing values mean insufficient evidence. Do not infer reduced defects or operator effort from silence. List, metrics and analyze automatically compare retained benchmark sessions. Benchmark imports require equal environment, self target, methodology and outcomes, at least five clean samples per mode and a median increase of at least 10% for a performance finding.

@@ -160,3 +160,9 @@ verification evidence, project configuration or provider settings.
 ### Optional publication
 
 A delivery can carry an operator-supplied GitHub destination. After a final pass the trusted worker reconstructs the saved patch in a separate clone, verifies the manifest and review artifact and compares the local index tree with the GitHub Git data API result. A separate file lock serializes publication in this state home. Atomic per-run state records the plan and uncertain writes before sending them. The publisher cannot change the delivery verdict. See [draft PR operations](reference.md#github-draft-prs).
+
+## Operational learning
+
+[Improvement triage](reference.md#evidence-driven-improvements) projects bounded facts after existing decisions into additive SQLite tables. Observations carry a unique source hash. Component, reason and a behavior-specific discriminator identify a candidate. Immutable lifecycle rows retain approvals, reproduction, implementation and resolution evidence. Authorizations are scoped to private operator state. Operational writes are best effort. Delivery, findings, review, repair and replay retain their original authority.
+
+An explicit implementation reservation and the new queued task commit in one SQLite transaction. The ordinary worker uses the frozen base, externally approved checks and enforced review. Reconciliation reads the saved verdict and draft receipt. Only a separate recheck of the integrated tree resolves a finding. Scripted exercises demonstrate orchestration only.

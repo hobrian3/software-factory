@@ -143,6 +143,10 @@ def drain(
             if run.report["status"] != "blocked":
                 raise ValueError("Only blocked runs can resume")
             r = run.report
+            if r.get("improvement_id"):
+                from ..improvements import active
+
+                active(run)
             if review_repair:
                 link_evidence(run, review_repair)
                 r["repair_policy"] = authorize(

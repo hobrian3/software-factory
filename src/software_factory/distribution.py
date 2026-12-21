@@ -307,6 +307,30 @@ def change(mode, root, tool, command):
     print(f"Installed {wanted}: {command}")
 
 
+def receipt(mode, success):
+    """Standalone installers cannot migrate a previous installation's database."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    try:
+        default = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / NAME
+        folder = Path(os.getenv("FACTORY_HOME", default)) / "installations"
+        if not folder.is_absolute() or folder.is_symlink():
+            return
+        folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.mkdir(mode=0o700, exist_ok=True)
+        entry = folder / (uuid4().hex + ".json")
+        temp = entry.with_suffix(".tmp")
+        temp.write_text(
+            json.dumps(
+                dict(at=datetime.now(UTC).isoformat(), mode=mode, success=success)
+            )
+        )
+        temp.replace(entry)
+    except OSError:
+        print("Installation observation unavailable", file=sys.stderr)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group()
@@ -314,8 +338,9 @@ if __name__ == "__main__":
         group.add_argument(
             "--" + action, dest="mode", action="store_const", const=action
         )
+    mode = parser.parse_args().mode or "install"
     try:
-        manage(parser.parse_args().mode or "install", Path(__file__).resolve().parent)
+        manage(mode, Path(__file__).resolve().parent)
     except (
         OSError,
         ValueError,
@@ -323,4 +348,6 @@ if __name__ == "__main__":
         KeyError,
         subprocess.CalledProcessError,
     ) as error:
+        receipt(mode, False)
         sys.exit(str(error))
+    receipt(mode, True)

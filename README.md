@@ -7,6 +7,8 @@ Write the change yourself, use Codex or GitHub Copilot directly, or delegate a t
 **[Verify your first Python change](docs/getting-started.md)** · [Try the credential-free demo](#run-the-demo) · [Troubleshooting](docs/reference.md#troubleshooting)
 
 Use `factory worker --jobs 4 --per-repo 2` to [run independent work in parallel](docs/reference.md#parallel-execution), including disjoint tasks in one repository. The default remains serial. See [offline throughput measurements](benchmarks/README.md) for reproducible worker comparisons.
+See [private improvement history](docs/reference.md#evidence-driven-improvements) for local triage, synthetic reproduction and approved self-development.
+
 
 ## Prerequisites
 
