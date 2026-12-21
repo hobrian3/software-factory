@@ -1,0 +1,5 @@
+id = "discover-suffix-tests"
+title = "Recognize pytest suffix files"
+description = "Suggest pytest for top-level *_test.py files, retaining test_*.py detection and ignoring other names."
+allowed_paths = ["src/software_factory/discovery.py"]
+acceptance_criteria = ["Both pytest conventions work", "Ordinary Python files remain unselected"]

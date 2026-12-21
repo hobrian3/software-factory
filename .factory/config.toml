@@ -1,12 +1,15 @@
 version = 1
 
+[project]
+name = "hobrian3/software-factory"
+
 [harness]
 capabilities = ["commands"]
 
 [[harness.commands]]
 name = "pytest"
 image = "software-factory-self:0.10.0"
-command = ["tini", "--", "python", "-m", "pytest", "-p", "no:cacheprovider", "-q", "-m", "not docker"]
+command = ["tini", "--", "python", "-m", "pytest", "-p", "no:cacheprovider", "-o", "tmp_path_retention_policy=failed", "-q", "-m", "not docker"]
 timeout_seconds = 180
 
 [[harness.commands]]
@@ -18,3 +21,8 @@ command = ["ruff", "check", "."]
 name = "ruff-format"
 image = "software-factory-self:0.10.0"
 command = ["ruff", "format", "--check", "."]
+
+[[harness.commands]]
+name = "isolated-worker-import"
+image = "software-factory-self:0.10.0"
+command = ["python", "-I", "-B", "-c", "from software_factory.execution.worker import child; from software_factory.execution.drafts import draft"]

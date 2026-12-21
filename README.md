@@ -2,11 +2,11 @@
 
 Software Factory is a local CLI for checking a Git change before you accept it. It runs checks in a disposable checkout and keeps the patch, results and inputs together so you can reproduce a failure later.
 
-Write the change yourself, use Codex or GitHub Copilot directly, or delegate a task to either CLI. The same checks decide whether the candidate passes. You decide what to apply. Factory never pushes, merges or deploys.
+Write the change yourself, use Codex or GitHub Copilot directly, or delegate a task to either CLI. The same checks decide whether the candidate passes. You decide what to apply. [GitHub draft PRs](docs/reference.md#github-draft-prs) require explicit per-checkout or per-run authorization. Factory never merges or deploys.
 
 **[Verify your first Python change](docs/getting-started.md)** · [Try the credential-free demo](#run-the-demo) · [Troubleshooting](docs/reference.md#troubleshooting)
 
-Use `factory worker --jobs 2` to [drain queued tasks in parallel](docs/reference.md#parallel-execution) across independent repositories. The default remains serial.
+Use `factory worker --jobs 4 --per-repo 2` to [run independent work in parallel](docs/reference.md#parallel-execution), including disjoint tasks in one repository. The default remains serial. See [offline throughput measurements](benchmarks/README.md) for reproducible worker comparisons.
 
 ## Prerequisites
 

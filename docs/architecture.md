@@ -89,7 +89,7 @@ Each live agent runs in a separate process outside the checkout and receives sel
 
 ## State and recovery
 
-SQLite is the source of truth for run status. One coordinator holds the state directory's worker lock until the queue drains. By default tasks run serially. With [parallel execution](reference.md#parallel-execution), the coordinator identifies a repository by the device and inode of its Git common directory. It claims a queued report using the existing conditional SQLite write, commits and then launches a fresh Python process with its own connection and signal timers. A task releases its slot only after that process exits. Children inherit the worker lock and any installation reader lock so a surviving task still excludes competing workers and updates. After a crash, the next worker marks abandoned delivery runs as blocked and retries interrupted report publication.
+SQLite is the source of truth for run status. One coordinator holds the state directory's worker lock until the queue drains. By default tasks run serially. With [parallel execution](reference.md#parallel-execution), the coordinator identifies a repository by the device and inode of its Git common directory. The scheduler checks persisted prerequisites and compares verified task scopes against active and earlier waiting scopes. Each candidate starts from its own immutable base. It claims a queued report using the existing conditional SQLite write, commits and then launches a fresh Python process with its own connection and signal timers. A task releases its slot only after that process exits. Children inherit the worker lock and any installation reader lock so a surviving task still excludes competing workers and updates. After a crash, the next worker marks abandoned delivery runs as blocked and retries interrupted report publication.
 
 | State | Next step |
 | --- | --- |
@@ -155,3 +155,8 @@ verification evidence, project configuration or provider settings.
 ## Standalone image checks
 
 [Final-image verification](final-image.md) shares Docker capability checks and ownership-based cleanup. It runs the image defaults without mounting a checkout. A separate trusted probe joins only the service network namespace. The private SQLite image records are outside the task queue, acceptance and bundle paths. Replay pins the original image and probe identities and checks the verifier and profile fingerprints.
+
+
+### Optional publication
+
+A delivery can carry an operator-supplied GitHub destination. After a final pass the trusted worker reconstructs the saved patch in a separate clone, verifies the manifest and review artifact and compares the local index tree with the GitHub Git data API result. A separate file lock serializes publication in this state home. Atomic per-run state records the plan and uncertain writes before sending them. The publisher cannot change the delivery verdict. See [draft PR operations](reference.md#github-draft-prs).

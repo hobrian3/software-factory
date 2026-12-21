@@ -1,0 +1,3 @@
+#!/bin/sh
+# Only for lock-validation fixtures. The installer must never run.
+exit 1

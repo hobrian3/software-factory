@@ -70,14 +70,16 @@ def proposal(folder):
 
 
 @pytest.fixture
-def queue(tmp_path, repo, example, factory, monkeypatch):
-    # Documentation with an invalid proposal needs no verification container.
-    docker = tmp_path / "docker"
-    docker.write_text(
-        '#!/bin/sh\ncase "$1" in info) echo "linux 2";; image) echo fixed;; *) exit 1;; esac\n'
+def fake_engine(monkeypatch, example):
+    # The self-check image mounts /tmp noexec. Use a read-only fixture.
+    monkeypatch.setenv(
+        "PATH", str(example.parents[1] / "tests/engine-stub"), prepend=os.pathsep
     )
-    docker.chmod(0o700)
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+
+
+@pytest.fixture
+def queue(tmp_path, repo, example, factory, monkeypatch, fake_engine):
+    # Documentation with an invalid proposal needs no verification container.
     monkeypatch.setenv("FACTORY_OFFLINE", "1")
     task = tmp_path / "task.toml"
     task.write_text('kind="documentation"\n' + (example / "task.toml").read_text())
@@ -274,3 +276,305 @@ def test_parallel_first_claim_with_repair_budget(factory, queue, tmp_path):
     assert reports[0]["repair_budget"]["used"] == 0
     assert "repair_budget" not in reports[1]
     assert all(r["status"] == "blocked" and r["execution_seconds"] > 0 for r in reports)
+
+
+def test_conflicting_scope_and_guidance(repo, tmp_path):
+    from software_factory.execution.worker import conflicts, scope
+
+    with closing(connect(tmp_path)) as db:
+
+        def access(name, context=(), review="off"):
+            run = Run(tmp_path, db)
+            run.enqueue(
+                (
+                    'id="a"\ntitle="a"\ndescription="a"\nacceptance_criteria=["a"]\n'
+                    f'allowed_paths=["{name}"]\ncontext={json.dumps(context)}'
+                ).encode(),
+                b"",
+                b"",
+                review_mode=review,
+            )
+            return scope(run)
+
+        first = access("app/main.py", ["config.txt"], "enforced")
+        assert not conflicts(first, access("app/util.py", ["config.txt"]))
+        for name in (
+            "app/main.py",
+            "APP/Main.py",
+            "app",
+            "app/main.py/other",
+            "README.md",
+            "pyproject.toml",
+            "AGENTS.md",
+            "app/AGENTS.md",
+            "config.txt",
+            "docs/architecture.md",
+        ):
+            second = access(name)
+            assert conflicts(first, second) and conflicts(second, first)
+        assert conflicts(first, None)
+        assert conflicts(first, access("other/*.py"))
+        assert scope(Run(tmp_path, db)) is None
+
+
+def test_per_repository_fairness(factory, repo, example, tmp_path, fake_engine):
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "--detach", str(linked), "HEAD")
+
+    def add(i, names):
+        task = tmp_path / f"{i}.toml"
+        task.write_text(
+            'kind="documentation"\n'
+            + (example / "task.toml")
+            .read_text()
+            .replace('["processor.py"]', json.dumps(names))
+        )
+        return submit(
+            factory, linked if i == 1 else repo, example, tmp_path / str(i), task=task
+        )
+
+    keys = [
+        add(0, ["a"]),
+        add(1, ["a", "b"]),
+        add(2, ["b"]),
+        add(3, ["c"]),
+        add(4, ["d"]),
+    ]
+    for flags in [
+        ("--jobs", "4", "--per-repo", "3"),
+        ("--per-repo", "2"),
+        ("--jobs", "5"),
+    ]:
+        factory("worker", *flags, code=2)
+    with worker("--jobs", "4", "--per-repo", "2") as process:
+        with proposal(tmp_path / "0") as first, proposal(tmp_path / "3"):
+            assert all(events(tmp_path, keys[i]) == ["queued"] for i in (1, 2, 4))
+            first.close()
+            with proposal(tmp_path / "1"):
+                assert events(tmp_path, keys[2]) == ["queued"]
+        with proposal(tmp_path / "2"), proposal(tmp_path / "4"):
+            pass
+        assert process.wait(20) == 0
+    assert all(events(tmp_path, k).count("running") == 1 for k in keys)
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_dependencies_persist(factory, queue, repo, example, tmp_path, jobs):
+    args = [
+        "run",
+        "--demo",
+        "--repo",
+        repo,
+        "--task",
+        example / "task.toml",
+        "--fixtures",
+        tmp_path / "missing",
+    ]
+    factory(*args, "--after", queue[0], code=2)
+    factory(*args, "--queue-only", "--after", "unknown", code=2)
+    key = factory(
+        *args, "--queue-only", "--after", queue[0], "--after", queue[1]
+    ).split()[1]
+    state = tmp_path / "state"
+    with closing(connect(state)) as db:
+        for k, status in zip(queue, ["passed", "blocked", "failed"], strict=True):
+            Run.load(state, db, k).finish(status)
+    with worker("--jobs", str(jobs)) as process:
+        assert process.wait(10) == 0
+    assert events(tmp_path, key) == ["queued"]
+    assert json.loads(factory("status", "--json"))[0]["waiting_for"] == {
+        queue[1]: "blocked"
+    }
+    with closing(connect(state)) as db:
+        Run.load(state, db, queue[1]).finish("passed")
+    with worker("--jobs", str(jobs)) as process:
+        assert process.wait(10) == 0
+    assert events(tmp_path, key).count("running") == 1
+    assert json.loads(factory("inspect", key))["after"] == queue[:2]
+
+
+@pytest.mark.docker
+def test_same_repository_pinned_independent_deliveries(
+    factory, tmp_path, repo, example
+):
+    base = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(
+        repo,
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/hobrian3/software-factory.git",
+    )
+    review = tmp_path / "review"
+    review.mkdir()
+    (review / "1.json").write_text(
+        json.dumps(
+            dict(schema_version=1, verdict="passed", summary="Control", findings=[])
+        )
+    )
+    keys = []
+    for name in ["left", "right", "last"]:
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "task.toml").write_text(
+            (example / "task.toml").read_text().replace("processor.py", name + ".py")
+        )
+        (folder / "verification.toml").write_text(
+            (example / "verification.toml")
+            .read_text()
+            .replace("processor.py", name + ".py")
+            .replace(
+                "acceptance/test_events.py", str(example / "acceptance/test_events.py")
+            )
+        )
+        args = (
+            [arg for key in keys for arg in ("--after", key)] if name == "last" else []
+        )
+        os.mkfifo(folder / "1.json")
+        keys.append(
+            factory(
+                "run",
+                "--demo",
+                "--queue-only",
+                "--repo",
+                repo,
+                "--task",
+                folder / "task.toml",
+                "--fixtures",
+                folder,
+                "--review",
+                "enforced",
+                "--review-fixtures",
+                review,
+                *args,
+            ).split()[1]
+        )
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=a@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "later",
+    )
+
+    def answer(file, name):
+        file.write(
+            (example / "fixtures/2.json")
+            .read_bytes()
+            .replace(b"processor.py", name + b".py")
+        )
+
+    with worker("--jobs", "4", "--per-repo", "2") as process:
+        with proposal(tmp_path / "left") as left, proposal(tmp_path / "right") as right:
+            assert events(tmp_path, keys[2]) == ["queued"]
+            answer(left, b"left")
+            answer(right, b"right")
+        with proposal(tmp_path / "last") as last:
+            assert all("passed" in events(tmp_path, k) for k in keys[:2])
+            answer(last, b"last")
+        assert process.wait(60) == 0
+    branches = set()
+    for key in keys:
+        report = json.loads(factory("inspect", key))
+        assert report["base_commit"] == base and report["status"] == "passed"
+        assert report["reviews"][-1]["candidate_sha256"] == report["candidate_sha256"]
+        preview = json.loads(
+            factory(
+                "draft", key, "--target", "hobrian3/software-factory", "--base", "main"
+            )
+        )
+        assert not preview["live"] and not preview["authorized"]
+        branches.add(preview["branch"])
+        factory("draft", key, "--submit", code=2)
+    assert len(branches) == 3
+    assert not git(repo, "status", "--porcelain")
+
+
+def test_four_slots_across_repositories(queue, factory, tmp_path, example, repo):
+    task = tmp_path / "fourth.toml"
+    task.write_text(
+        (tmp_path / "task.toml").read_text().replace("processor.py", "guide.md")
+    )
+    fourth = submit(factory, repo, example, tmp_path / "3", task=task)
+    with worker("--jobs", "4", "--per-repo", "2") as process:
+        with (
+            proposal(tmp_path / "0"),
+            proposal(tmp_path / "1"),
+            proposal(tmp_path / "2"),
+            proposal(tmp_path / "3"),
+        ):
+            assert all(
+                events(tmp_path, k)[-1] == "generating" for k in queue + [fourth]
+            )
+        assert process.wait(20) == 0
+
+
+@pytest.mark.docker
+def test_self_development_controls(factory, repo, example, tmp_path):
+    import shutil
+
+    source = example.parent / "self"
+    shutil.copytree(
+        example.parents[1] / "src",
+        repo / "src",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    git(repo, "add", "src")
+    git(
+        repo,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=a@example.invalid",
+        "commit",
+        "-qm",
+        "fixture",
+    )
+    fixtures = tmp_path / "exercises"
+    subprocess.run(
+        [sys.executable, "-I", source / "fixtures.py", repo, fixtures], check=True
+    )
+    keys = []
+    for task in ("discovery", "events", "metrics"):
+        spec = "task.toml" if task == "events" else f"{task}.toml"
+        check = "verification.toml" if task == "events" else f"{task}-check.toml"
+        # CI preloads the self image's dependency layer without Git or tini.
+        profile = tmp_path / check
+        profile.write_text(
+            (source / check)
+            .read_text()
+            .replace("software-factory-self:0.10.0", "software-factory-python:local")
+        )
+        tests = "test_events.py" if task == "events" else f"{task}_check.py"
+        shutil.copy(source / tests, tmp_path / tests)
+        keys.append(
+            factory(
+                "run",
+                "--queue-only",
+                "--demo",
+                "--repo",
+                repo,
+                "--task",
+                source / spec,
+                "--verification",
+                profile,
+                "--fixtures",
+                fixtures / task,
+                "--review",
+                "enforced",
+                "--review-fixtures",
+                fixtures / "reviews",
+            ).split()[1]
+        )
+    factory("worker", "--jobs", "4", "--per-repo", "2")
+    reports = [json.loads(factory("inspect", k)) for k in keys]
+    for report in reports:
+        assert report["baseline"]["status"] == "failed"
+        assert report["status"] == "passed"
+        assert report["reviews"][0]["execution_type"] == "scripted"
+    assert len({r["candidate_sha256"] for r in reports}) == 3
+    assert not git(repo, "status", "--porcelain")

@@ -16,18 +16,19 @@ from uuid import uuid4
 
 import typer
 
-from . import dependencies, distribution, findings, updates
+from . import dependencies, distribution, findings, github, updates
 from .agents import LIVE_AGENTS
 from .agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from .artifacts import Preparation, Run, connect, now, write
 from .discovery import discover
 from .evaluation import CASES, experiment, validate
 from .evaluation.benchmark import CONFIGS, compare
+from .execution import drafts
 from .execution.git_review import prepare_git
 from .execution.repair import authorize
 from .execution.review import evaluate, review_once
 from .execution.review_policy import latest_decision
-from .execution.worker import drain
+from .execution.worker import drain, waiting
 from .harness.config import (
     PRESETS,
     Harness,
@@ -72,7 +73,7 @@ def factory(ctx: typer.Context):
     """Generate and independently verify a local Git patch."""
     # These commands acquire protection after Typer handles their eager help.
     if ctx.invoked_subcommand not in ("update", "prepare", "doctor", "verify"):
-        protect(ctx, notify=True)
+        protect(ctx, notify=ctx.invoked_subcommand != "draft")
 
 
 def protect(ctx, *, notify=False):
@@ -210,10 +211,35 @@ def run(
         help="Append reviewed check presets from .factory/config.toml",
     ),
     queue_only: bool = False,
+    draft_pr: Annotated[
+        str | None,
+        typer.Option(
+            help="Authorize automatic GitHub draft creation for OWNER/REPO after a live enforced pass."
+        ),
+    ] = None,
+    pr_base: str | None = None,
+    no_draft_pr: bool = False,
+    after: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Wait for this delivery to pass. Repeatable. Does not integrate patches."
+        ),
+    ] = None,
     out: Output = DEFAULT,
 ):
     """Submit committed HEAD and drain the queue unless --queue-only."""
     try:
+        request = None
+        if draft_pr is not None and no_draft_pr:
+            raise ValueError("Choose one draft policy")
+        if (draft_pr is None) != (pr_base is None):
+            raise ValueError("Use --draft-pr OWNER/REPO with --pr-base BRANCH")
+        if draft_pr is not None:
+            if demo or review != "enforced":
+                raise ValueError(
+                    "Drafts require a live delivery with --review enforced"
+                )
+            request = github.destination(repo, draft_pr, pr_base)
         if max_review_repairs and not review_repair:
             raise ValueError("--max-review-repairs requires --review-repair")
         if review_repair and review != "enforced":
@@ -258,18 +284,41 @@ def run(
                 "Keep verification and artifacts outside the target repository"
             )
         base = revision(repo)
+        warning = False
+        if not no_draft_pr and not demo and review == "enforced" and request is None:
+            try:
+                request = github.read(repo)
+                if request:
+                    github.recheck(repo, request)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                warning = True
+                request = None
         approval = (
             approve(requirements, repo, base, definition, spec, files, verification)
             if requirements
             else {}
         )
         with closing(connect(out)) as db:
+            if after:
+                if not queue_only:
+                    raise ValueError("--after requires --queue-only")
+                for key in dict.fromkeys(after):
+                    prior = Run.load(out, db, key).report
+                    if (
+                        prior.get("execution_type") not in ("live", "scripted")
+                        or "max_retries" not in prior
+                    ):
+                        raise ValueError("--after requires a delivery run")
             repairs = (
                 authorize(out, db, base, review_repair, max_review_repairs)
                 if review_repair
                 else None
             )
             record = Run(out, db)
+            if request:
+                record.report["draft_pr"] = request
+            if after:
+                record.report["after"] = list(dict.fromkeys(after))
             if repairs:
                 record.report["repair_policy"] = repairs
             record.enqueue(
@@ -298,11 +347,39 @@ def run(
                 agent_timeout_seconds=agent_timeout,
             )
             typer.echo(f"Queued {record.path.name} at committed HEAD {base}")
+            if warning:
+                typer.echo(
+                    "GitHub approval unavailable. Recheck onboarding. No draft authorized.",
+                    err=True,
+                )
             if not queue_only:
                 drain(out, db)
             outcome(Run.load(out, db, record.path.name))
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
         raise typer.BadParameter(error_message(exc)) from exc
+
+
+@app.command()
+def draft(
+    run_id: str,
+    out: Output = DEFAULT,
+    target: str | None = None,
+    base: str | None = None,
+    submit: bool = False,
+):
+    """Preview locally or reconcile an explicitly authorized draft with --submit."""
+    with operation("Draft"), closing(connect(out)) as db:
+        record = Run.load(out, db, run_id)
+        preview = None
+        if target is not None or base is not None:
+            if not target or not base or submit or "draft_pr" in record.report:
+                raise ValueError(
+                    "--target and --base are only for an unconfigured preview"
+                )
+            preview = dict(target=target, base=base)
+        elif not submit and "draft_pr" not in record.report:
+            raise ValueError("Supply --target OWNER/REPO --base BRANCH for a preview")
+        typer.echo(json.dumps(drafts.draft(record, send=submit, preview=preview)))
 
 
 @app.command()
@@ -318,13 +395,28 @@ def status(
         rows = db.execute("""SELECT id AS run_id, status,
             json_extract(report, '$.task_id') AS task_id,
             coalesce(json_array_length(report, '$.attempts'), 0) AS attempt_count
+            ,json_extract(report, '$.after') AS dependencies
             FROM tasks ORDER BY rowid DESC""")
+        summaries = []
+        for row in rows:
+            item = dict(row)
+            if deps := item.pop("dependencies"):
+                item["after"] = json.loads(deps)
+                item["waiting_for"] = waiting(db, item["after"])
+            summaries.append(item)
         if as_json:
-            typer.echo(json.dumps([dict(row) for row in rows]))
+            typer.echo(json.dumps(summaries))
             return
         typer.echo("RUN ID                            STATUS    TASK")
-        for key, state, task, _ in rows:
-            typer.echo(f"{key}  {state:9} {task}")
+        for item in summaries:
+            suffix = ""
+            if pending := item.get("waiting_for"):
+                suffix = " waiting for " + ", ".join(
+                    f"{k} ({v})" for k, v in pending.items()
+                )
+            typer.echo(
+                f"{item['run_id']}  {item['status']:9} {item['task_id']}{suffix}"
+            )
 
 
 @app.command("findings")
@@ -753,14 +845,25 @@ def worker(
     out: Output = DEFAULT,
     jobs: Annotated[
         int,
-        typer.Option(
-            min=1, max=2, help="Maximum simultaneous tasks in independent repositories."
-        ),
+        typer.Option(min=1, max=4, help="Maximum simultaneous tasks (1, 2 or 4)."),
+    ] = 1,
+    per_repo: Annotated[
+        int, typer.Option(min=1, max=2, help="Maximum tasks per Git repository.")
     ] = 1,
 ):
     """Drain queued tasks and exit. One coordinator per state directory."""
+    if jobs == 3 or per_repo > jobs:
+        raise typer.BadParameter(
+            "Choose --jobs 1, 2 or 4 and --per-repo no greater than --jobs"
+        )
     with closing(connect(out)) as db:
-        drain(out, db, jobs=jobs, installation_lock=ctx.meta.get("installation_lock"))
+        drain(
+            out,
+            db,
+            jobs=jobs,
+            per_repo=per_repo,
+            installation_lock=ctx.meta.get("installation_lock"),
+        )
 
 
 @app.command()
@@ -768,9 +871,22 @@ def onboard(
     project: str = ".",
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
     write: bool = False,
+    github_check: Annotated[
+        bool,
+        typer.Option(
+            "--github", help="Check GitHub identity and default branch online."
+        ),
+    ] = False,
+    github_remote: str | None = None,
+    approve_drafts: str | None = None,
+    disable_drafts: bool = False,
 ):
     """Inspect local metadata. With --write create a reviewable project config."""
     try:
+        if write and (approve_drafts is not None or disable_drafts):
+            raise ValueError("Approve GitHub separately from writing project files")
+        if approve_drafts == "":
+            raise ValueError("Confirm HOST/OWNER/REPO")
         head = revision(repo)
         root = repo / project
         if not root.is_relative_to(repo) or root.resolve() != root:
@@ -803,7 +919,18 @@ def onboard(
             info["next_step"] = (
                 "Review and commit .factory/config.toml, then run factory doctor --repo ."
             )
+        info["github"] = github.inspect(
+            repo,
+            online=github_check,
+            remote=github_remote,
+            approve=approve_drafts,
+            disable=disable_drafts,
+        )
         typer.echo(json.dumps(info, indent=2))
+        if (github_check or approve_drafts or disable_drafts) and info["github"].get(
+            "issue"
+        ):
+            raise typer.Exit(2)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise typer.BadParameter(error_message(exc)) from exc
 
@@ -974,6 +1101,13 @@ def doctor(
     verification: Path | None = None,
     operator: Path | None = None,
     connect: bool = False,
+    github_check: Annotated[
+        bool,
+        typer.Option(
+            "--github",
+            help="Check GitHub authentication, identity and permissions online.",
+        ),
+    ] = False,
 ):
     """Check verification prerequisites. Run verify to test application dependencies."""
     protect(ctx)
@@ -1107,6 +1241,13 @@ def doctor(
                 f"{error_message(exc)[:500]}. Build or load the trusted images and check their dependencies."
             )
     data["verification_ready"] = not issues
+    if data["head"]:
+        data["github"] = github.inspect(repo, online=github_check)
+        if github_check and (
+            data["github"].get("issue")
+            or data["github"]["approval"] == "renew_required"
+        ):
+            issues.append(data["github"].get("issue", "Renew GitHub draft approval"))
     typer.echo(json.dumps(data, indent=2))
     if issues:
         raise typer.Exit(2)
