@@ -224,10 +224,57 @@ This example uses temporary state. For [durable findings and correction links](f
 | `factory review RUN_ID` | Request a new live advisory review of a verified patch. Delivery status stays unchanged. |
 | `factory replay RUN_ID` | Recheck the saved candidate and retained regression checks without a model. See [replay requirements](architecture.md#replay). |
 | `factory metrics` | Compare live, scripted, local verification, and replay outcomes. Check `by_agent` and `usage_samples` before comparing costs. |
-| `factory worker` | Drain the queue and exit. Worker success alone says nothing about a particular task. |
+| `factory worker` | Drain the queue serially and exit. Equivalent to `factory worker --jobs 1`. |
+| `factory worker --jobs 2` | Run up to two independent Git repositories concurrently in this state home. |
 | `factory resume RUN_ID` | Continue a blocked task after restoring prerequisites. |
 
 `run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Preserve the original commit, images, and provider configuration for recovery.
+
+### Parallel execution
+
+Submit tasks with `factory run --queue-only` using one private state directory. Start one foreground coordinator with `factory worker --jobs 4 --per-repo 2`. Supported job counts are 1 (default), 2 and 4. Each repository can use 1 (default) or 2 slots, up to the job count. A second coordinator exits without claiming work. Separate clones and state homes are independent.
+
+The worker scans in submission order. Linked worktrees and aliases share a Git identity. A task writes its exact `allowed_paths` and reads them, its declared `context`, README.md, pyproject.toml, ancestor AGENTS.md files and, for reviews, docs/architecture.md. Declare other inputs in context. Directory/file collisions, shared writes and reads of another task's writes serialize. Earlier eligible waiters reserve conflicting paths. Unknown scope runs alone in its repository. Independent tasks can pass a busy repository. This controls declared overlap only. Whole-project tests and independent changes can still interact after integration.
+
+Use `--after RUN_ID` repeatedly with `--queue-only` for an ordering dependency. Only existing deliveries in this state home qualify. All must pass. The dependent stays queued across restarts while any prerequisite is queued, running, failed or blocked. Inspect `factory status --json` for `waiting_for` and `factory inspect RUN_ID` for the pinned commit. Resume a recoverable prerequisite before draining again. A terminal failure leaves dependent work waiting. Submit a new task with corrected prerequisites if necessary. Every delivery uses its own committed HEAD from submission. To consume another change, integrate it yourself and submit from that new commit.
+
+Each task gets its own workspace, deadlines, repair budget and container limits. Budget for simultaneous resources and provider calls. Completion lines can arrive out of order. A successful worker exit means the eligible queue drained. Ctrl+C or SIGTERM stops new parallel claims and waits for dispatched tasks. After a hard kill, surviving children retain the locks. Restart once they exit, then inspect interrupted runs before resuming. [Recovery details](architecture.md#state-and-recovery)
+
+### GitHub draft PRs
+
+Drafts start disabled. Install GitHub CLI once, authenticate with `gh auth login --hostname github.com` and check `gh auth status --hostname github.com`. Factory reuses the CLI's login. Never paste tokens into Git remotes, tasks or project settings.
+
+GitHub.com needs no settings file. For Enterprise, privately create `$XDG_CONFIG_HOME/software-factory/github.toml` (default `~/.config/software-factory/github.toml`, mode 600) with approved hostnames. Use `gh auth login --hostname code.example.org` for each approved host. These are optional machine defaults.
+
+```toml
+enterprise_hosts = ["code.example.org"]
+remote = "origin"
+```
+
+From the intended checkout, inspect the local proposal then query the authenticated repository metadata. Factory selects origin or a sole remote unless overridden. Use `--github-remote upstream` when necessary. SSH, SCP-style Git and credential-free HTTPS URLs work. Review the returned hostname, repository and actual default branch. Only run the approval command for an authorized destination.
+
+```sh
+factory onboard --repo .
+factory onboard --repo . --github
+factory doctor --repo . --github
+factory onboard --repo . --approve-drafts github.com/hobrian3/software-factory
+```
+
+The approval lives in a mode-600 file under the operator's private software-factory/github directory, scoped to the Git common directory. Linked worktrees share this decision. New clones need separate approval. At publication Factory rechecks the selected remote, approval generation, GitHub repository ID, default branch and push permission. If they change, inspect and renew approval. Doctor reports authentication and repository permissions separately from Docker readiness. Push permission alone cannot prove token scopes, branch rules or permission to open PRs. `factory onboard --repo . --disable-drafts` removes the standing approval, including for pending work tied to it.
+
+For daily use, submit with the existing approved live agent and `--review enforced`. No destination arguments are needed. Use `--no-draft-pr` to keep a delivery local. Demo, advisory and offline work never automatically writes to GitHub. An explicitly authorized delivery completed offline remains eligible for manual reconciliation.
+
+For **one delivery only**, add `--review enforced --draft-pr hobrian3/software-factory --pr-base main` to the submission. Substitute the approved GitHub repository and branch. Explicit one-run authorization is independent of standing approval. Project configuration, agent output and previews cannot grant it. Use a clean GitHub.com HTTPS or SSH origin for that repository, SHA-1 Git objects and a trusted GitHub CLI (`gh`) signed in with access to read the repository and create branches and pull requests. Keep credentials in the operator's credential manager. Only the worker or reconciling operator needs this access. The target's CI can run on branch creation. Review its workflows, permitted paths, audience and provider choices before opting in.
+
+For an unconfigured run, preview offline with `factory draft RUN_ID --target hobrian3/software-factory --base main`. For an authorized run use `factory draft RUN_ID`. Preview reconstructs the verified tree locally. A scripted enforced pass can demonstrate the preview and remains ineligible for submission. Live delivery and a separate live enforced review must both pass for automatic publication. No repair or replay can substitute for the exact passing attempt and its review.
+
+Factory checks the saved manifest, verification, patch, task scope, candidate, review, origin and remote base. Only changed candidate files and minimal Git/PR metadata go to GitHub. Review candidate content for sensitive data before authorizing this automation. The body excludes private reports, prompts and transcripts. Each branch uses the run ID and tree prefix. The worker serializes writes per state home and creates a draft without merging. A stale base requires a new verified delivery. GitHub does not atomically lock the base across API calls. Inspect any change reported during creation before proceeding.
+
+The recorded verdict survives a publication failure. `FACTORY_OFFLINE=1` or `UV_OFFLINE=1` prevents remote draft calls. Inspect the run's private `draft.json` when present. In online mode, `factory draft RUN_ID --submit` explicitly continues or reconciles that run's original authorization. It checks existing branches and open or closed PRs, leaves conflicting refs untouched and holds unresolved writes for investigation. Check GitHub before taking any manual action. A missing response can leave an unattached commit or a branch without a PR. Do not submit a replacement blindly.
+
+### Self-development
+
+Use the [reference exercises](../examples/self/README.md) with an installed, reviewed harness and separate target. Keep the verifier outside the target. The same submission and authorization rules apply to other repositories.
 
 | Command | Exit codes |
 | --- | --- |

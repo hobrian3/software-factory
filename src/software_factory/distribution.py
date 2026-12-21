@@ -112,7 +112,7 @@ def tool_lock(tools, *, exclusive):
                 "a readable .software-factory.lock in the uv tools directory before "
                 "making it read-only. Updates require write access."
             ) from exc
-        yield
+        yield fd
 
 
 def uv(*args):

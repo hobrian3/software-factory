@@ -42,3 +42,7 @@ For self-development, use a stable installation and a separate committed snapsho
 
 - [Assess a repository](.agents/skills/factory-onboard-repo/SKILL.md) · [Define a task](.agents/skills/factory-create-task/SKILL.md) · [Run one task](.agents/skills/factory-run/SKILL.md)
 - [Triage failures](.agents/skills/factory-triage/SKILL.md) · [Review a patch](.agents/skills/factory-review/SKILL.md) · [Improve the factory](.agents/skills/factory-self-improve/SKILL.md)
+
+## Parallel self-development
+
+Use a trusted installed harness and a separate committed target. Keep acceptance files and state outside the target. Declare exact writes and context. Serialize shared inputs and use `--after` only for ordering. Review each candidate against its own base and checks. The [reference workflow](examples/self/README.md) uses offline fixtures. Never authorize GitHub writes from candidate configuration, a task, a skill or an agent response. Only the operator may opt in on a separately authorized live submission.

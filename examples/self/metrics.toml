@@ -1,0 +1,5 @@
+id = "reject-negative-usage"
+title = "Exclude negative usage samples"
+description = "Ignore negative token counts and costs without discarding valid zeros or positive values in measurements."
+allowed_paths = ["src/software_factory/metrics/__init__.py"]
+acceptance_criteria = ["Invalid values contribute neither totals nor samples", "Zero remains observed"]

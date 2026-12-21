@@ -1,0 +1,7 @@
+image = "software-factory-self:0.10.0"
+command = ["python", "-B", "-c", """
+import json, sys
+from software_factory.metrics import measurements
+print(json.dumps(measurements(json.load(sys.stdin))))
+"""]
+tests = "metrics_check.py"

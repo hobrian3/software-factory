@@ -1,0 +1,13 @@
+image = "software-factory-self:0.10.0"
+command = ["python", "-B", "-c", """
+import json, sys, tempfile
+from pathlib import Path
+from software_factory.discovery import discover
+results = []
+for name in json.load(sys.stdin):
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / name).touch()
+        results.append('pytest' in discover(Path(tmp))['suggested_checks'])
+print(json.dumps(results))
+"""]
+tests = "discovery_check.py"

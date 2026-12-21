@@ -1,6 +1,8 @@
 import gzip
 import json
+import os
 import runpy
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -728,6 +730,12 @@ def test_failed_preparation_once(lab, factory, monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("tool", ["pip", "uv"])
 def test_python_lock_before_download(lab, factory, tmp_path, monkeypatch, tool):
+    # This test stops before installation. Stage a small executable even in
+    # the self image, where uv is absent and the temporary filesystem is 32 MiB.
+    if tool == "uv" and not shutil.which("uv"):
+        monkeypatch.setenv(
+            "PATH", str(Path(__file__).parent / "engine-stub"), prepend=os.pathsep
+        )
     repo, profile, _, requests = lab
     monkeypatch.setattr(deps, "inspect_base", lambda *_: None)
     args = (

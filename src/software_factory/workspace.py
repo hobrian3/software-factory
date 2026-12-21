@@ -83,11 +83,16 @@ def context(root: Path, task: Task) -> dict[str, str]:
     return sources(root, task.allowed_paths, task.context)
 
 
-def sources(root, paths, required=()):
+def source_names(paths, required=()):
     names = dict.fromkeys(["README.md", "pyproject.toml", *required, *paths])
     for name in paths:
         for parent in reversed(Path(name).parents):
             names[str(parent / "AGENTS.md")] = None
+    return names
+
+
+def sources(root, paths, required=()):
+    names = source_names(paths, required)
     sources = {}
     remaining = 256_000
     for name in names:
