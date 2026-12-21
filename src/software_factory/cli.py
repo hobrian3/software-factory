@@ -895,12 +895,18 @@ def onboard(
     github_remote: str | None = None,
     approve_drafts: str | None = None,
     disable_drafts: bool = False,
+    approve_issues: str | None = None,
+    disable_issues: bool = False,
 ):
     """Inspect local metadata. With --write create a reviewable project config."""
     try:
-        if write and (approve_drafts is not None or disable_drafts):
+        issue_action = approve_issues is not None or disable_issues
+        draft_action = approve_drafts is not None or disable_drafts
+        if issue_action and draft_action:
+            raise ValueError("Manage issue and draft approvals separately")
+        if write and (issue_action or draft_action):
             raise ValueError("Approve GitHub separately from writing project files")
-        if approve_drafts == "":
+        if "" in (approve_drafts, approve_issues):
             raise ValueError("Confirm HOST/OWNER/REPO")
         head = revision(repo)
         root = repo / project
@@ -938,10 +944,11 @@ def onboard(
             repo,
             online=github_check,
             remote=github_remote,
-            approve=approve_drafts,
-            disable=disable_drafts,
+            approve=approve_issues or approve_drafts,
+            disable=disable_issues or disable_drafts,
+            issue_home=observations.home() if issue_action else None,
         )
-        if (github_check or approve_drafts or disable_drafts) and info["github"].get(
+        if (github_check or draft_action or issue_action) and info["github"].get(
             "issue"
         ):
             observations.event("onboarding", "github_configuration", repo)

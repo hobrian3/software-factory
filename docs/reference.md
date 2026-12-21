@@ -581,7 +581,19 @@ The next improvement command reconciles a finished run. After independent integr
 
 Everything stays local by default. Inspect the full private record first. After organizational approval, `factory improvements export "$id" --authorized` prints a generic allowlisted specification. Review the output before transferring it. No source, raw evidence, original task, paths or credentials are included. Do not copy a state directory between domains.
 
-Use [GitHub onboarding](#github-draft-prs) for the exact checkout before approving an improvement destined for publication. Changing the checkout, destination or approval requires a new approval cycle. Both use the existing private approval and recheck repository identity. Set only the approved publication modes. Preview an issue locally with `factory improvements issue "$id"`. Adding `--submit --authorized` sends that summary to the approved repository after reproduction. An uncertain issue reservation prevents repeat sends. Inspect GitHub manually if a response is lost. For a live delivery only, adding `--publish-draft` to implementation explicitly authorizes publishing candidate files after verification and review. Inspect the task scope and target workflows first. A standing draft approval alone does not opt improvements in. Use the existing draft command for preview and reconciliation. No automatic merge or release follows.
+For **issue-only** access set `issues = true`, `drafts = false` and the exact destination in the private file above. Select the same `FACTORY_HOME` throughout. Before approving the improvement, authorize the checkout from the operator terminal. Use the actual target in place of this example.
+
+```sh
+factory onboard --repo "$checkout" --approve-issues github.com/hobrian3/software-factory
+```
+
+This checks the authenticated repository, selected remote, default branch and availability of Issues. It does not create a test issue. The result `issue_write_unverified` means GitHub will enforce Issues write access on submission. Repository push access is unnecessary. Approval is private to this checkout and state home. If using `improvements --out`, select that same directory with `FACTORY_HOME` when onboarding.
+
+After approval and reproduction, preview with `factory improvements issue "$id"`. Only after organizational authorization, send once with `factory improvements issue "$id" --submit --authorized`. This creates no implementation run or draft. If the response is lost, run `factory improvements inspect "$id"` and search open and closed issues in the approved repository for the improvement ID. Confirm the result with the repository owner. The uncertain reservation stays in place. Do not delete it or retry from another home.
+
+Revoke with `factory onboard --repo "$checkout" --disable-issues`. A changed checkout, destination or renewed approval requires a new improvement approval and reproduction. Earlier draft approvals remain valid for drafts only. If you previously enabled drafts solely to submit issues, revoke that separate standing permission with `factory onboard --repo "$checkout" --disable-drafts`. Older improvements without a frozen issue approval need a new approval cycle before issue submission.
+
+For **draft PRs**, use [GitHub onboarding](#github-draft-prs) separately. Standing draft approval still requires push permission and can enable ordinary eligible deliveries across state homes. Improvement deliveries additionally require `drafts = true` and explicit `--publish-draft` on a live implementation. Review the task scope and target workflows first. Use the draft command for preview and reconciliation. Factory never merges or releases.
 
 ### Effectiveness
 

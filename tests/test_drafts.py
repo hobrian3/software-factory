@@ -417,6 +417,7 @@ def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
             return dict(
                 full_name=TARGET,
                 id=1,
+                has_issues=True,
                 default_branch="main",
                 permissions=dict(push=True),
             )
@@ -426,7 +427,7 @@ def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
         return remote(endpoint, payload, **kwargs)
 
     monkeypatch.setattr(github, "api", api)
-    monkeypatch.setattr(github, "read", lambda repo: request)
+    monkeypatch.setattr(github, "read", lambda repo, **kwargs: request)
     monkeypatch.setattr(drafts.updates, "offline", lambda: False)
     new = original.replace(
         'n.startswith("test_") and n.endswith(".py")',

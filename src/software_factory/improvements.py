@@ -451,6 +451,11 @@ def approve(
         image=image,
         target=obs.digest(repo),
         expected=item,
+        issue_publication=obs.digest(
+            (config.get("destination"), github.read(repo, issue_home=out))
+        )
+        if config.get("destination")
+        else None,
         publication=obs.digest((config.get("destination"), github.read(repo)))
         if config.get("destination")
         else None,
@@ -527,19 +532,21 @@ def active(run):
 
 def publication(out, mode, item):
     repo, config = policy(out)
-    request = github.read(repo)
+    issue_home = out if mode == "issues" else None
+    field = "issue_publication" if issue_home else "publication"
+    request = github.read(repo, issue_home=issue_home)
     if (
         not request
         or obs.digest(repo) != latest(item, "approved")["target"]
         or obs.digest((config.get("destination"), request))
-        != latest(item, "approved")["publication"]
+        != latest(item, "approved").get(field)
         or config.get(mode) is not True
         or config.get("destination") != request["host"] + "/" + request["target"]
     ):
         raise ValueError(
             "Require an approved GitHub checkout, destination and explicit improvement publication policy"
         )
-    github.recheck(repo, request)
+    github.recheck(repo, request, issue_home=issue_home)
     return request
 
 
@@ -747,17 +754,29 @@ def issue(ctx: typer.Context, key: str, submit: bool = False, authorized: bool =
             raise ValueError("Invalid improvement destination")
         show(ctx, dict(payload=payload, destination=destination))
         return
+    reserved = f"Issue already reserved. Search open and closed GitHub issues for {key} before reconciliation. Do not resubmit."
     if item.get("issue"):
-        raise ValueError("Already reserved. Inspect GitHub before reconciliation")
+        raise ValueError(reserved)
     if not authorized or updates.offline():
         raise ValueError("Online submission requires explicit export authorization")
     request = publication(out, "issues", item)
     endpoint = "repos/" + request["target"]
     host = request["host"]
-    metadata = github.api(endpoint, host=host)
+    try:
+        metadata = github.api(endpoint, host=host)
+    except ValueError:
+        raise ValueError(
+            "Issue preflight failed. Check gh authentication and repository access"
+        ) from None
     if (
-        not github.matches(request, metadata)
-        or metadata.get("full_name", "").lower() != request["target"]
+        not isinstance(metadata, dict)
+        or metadata.get("has_issues") is not True
+        or metadata.get("archived")
+    ):
+        raise ValueError("Need an active repository with GitHub Issues enabled")
+    if (
+        not github.matches(request, metadata, issues=True)
+        or str(metadata.get("full_name", "")).lower() != request["target"]
     ):
         raise ValueError("GitHub identity changed")
     if publication(out, "issues", item) != request:
@@ -770,12 +789,19 @@ def issue(ctx: typer.Context, key: str, submit: bool = False, authorized: bool =
             "INSERT OR IGNORE INTO improvement_issues_v1 VALUES(?,?,NULL)",
             (key, host + "/" + request["target"]),
         ).rowcount:
-            raise ValueError(
-                "Issue already reserved. Inspect GitHub before reconciliation"
-            )
-    result = github.api(endpoint + "/issues", payload, host=host)
-    if type(result.get("number")) is not int or result["number"] < 1:
-        raise ValueError("Unconfirmed issue creation")
+            raise ValueError(reserved)
+    try:
+        result = github.api(endpoint + "/issues", payload, host=host)
+    except ValueError:
+        result = None
+    if (
+        not isinstance(result, dict)
+        or type(result.get("number")) is not int
+        or result["number"] < 1
+    ):
+        raise ValueError(
+            "Issue submission uncertain. Check Issues write permission. " + reserved
+        )
     with db:
         db.execute(
             "UPDATE improvement_issues_v1 SET number=? WHERE id=?",

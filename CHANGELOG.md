@@ -8,7 +8,7 @@ Minor versions mark engineering capabilities. Patch versions cover compatible fi
 
 - Collect private operational observations and correlate repeat failures.
 - Review improvement specifications and reproduce external checks before bounded delivery.
-- Track independent verification, optional GitHub actions, integration and recurrence.
+- Track independent verification, separate issue and draft approvals, integration and recurrence.
 
 ## v0.10.0 — Parallel task execution
 
