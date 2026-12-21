@@ -229,6 +229,11 @@ def test_mixed_delivery_and_replay(factory, tmp_path, monkeypatch):
             assert db.execute(
                 "select tool from preparations where outcome='success' order by rowid"
             ).fetchall() == [("pip",), ("uv",), ("npm",)]
+            assert db.execute(
+                """SELECT count(*), count(distinct project), count(distinct repository)
+                FROM observations_v1 JOIN observation_repositories_v1 USING(source)
+                WHERE component LIKE 'prepare.%' AND outcome='success'"""
+            ).fetchone() == (3, 2, 1)
         assert (
             "/public/one/-/pkg.tgz" in requests
             and "/team/@demo/two/-/pkg.tgz" in requests

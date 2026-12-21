@@ -1,4 +1,4 @@
-image = "software-factory-self:0.11.0"
+image = "software-factory-self:0.11.1"
 command = ["python", "-B", "-c", """
 import json, sys
 from software_factory.metrics import measurements

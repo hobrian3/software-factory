@@ -229,6 +229,39 @@ def test_online_and_local_updates_use_same_checked_bundle(tmp_path, monkeypatch)
     wheel.write_bytes(b"corrupt")
     assert runner.invoke(app, ["update", "--offline", str(root)]).exit_code == 1
     assert len(installed) == 3
+    receipts = [
+        json.loads(path.read_text())
+        for path in (tmp_path / "state/installations").glob("*.json")
+    ]
+    assert sorted((r["mode"], r["success"]) for r in receipts) == [
+        ("upgrade", False),
+        ("upgrade", True),
+        ("upgrade", True),
+        ("upgrade", True),
+    ]
+
+
+def test_update_receipts_stay_private(tmp_path):
+    parent = tmp_path / "operator"
+    parent.mkdir()
+    marker = parent / "tasks.sqlite3"
+    marker.write_bytes(b"existing state")
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            __file__ + "::test_online_and_local_updates_use_same_checked_bundle",
+        ],
+        env={**os.environ, "FACTORY_HOME": str(parent), "XDG_STATE_HOME": str(parent)},
+        check=True,
+        timeout=60,
+    )
+    assert list(parent.iterdir()) == [marker]
+    assert marker.read_bytes() == b"existing state"
 
 
 def test_busy_legacy_worker_is_never_replaced(tmp_path, monkeypatch):

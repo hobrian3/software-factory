@@ -59,7 +59,7 @@ class Preparation:
             db.execute("INSERT INTO preparations VALUES (?,?,?,?,?,?,?,?,?)", row)
         from . import observations
 
-        observations.capture(out, observations.preparation, row)
+        observations.capture(out, observations.preparation, row, repo=repo)
 
 
 def publish(out, db, key):
@@ -164,6 +164,10 @@ class Run:
             self.report.setdefault("extra_inputs", {})[key] = hashlib.sha256(
                 data
             ).hexdigest()
+        from . import observations
+
+        if identity := observations.repository_id(settings.get("repo")):
+            self.report["repository_id"] = identity
         self.transition("verifying" if local else "queued", **settings)
 
     @classmethod

@@ -85,15 +85,27 @@ def show(ctx, data):
 def items(db, key=None):
     for row in db.execute(
         """SELECT i.id,i.component,i.reason,i.status,
-        count(*),count(distinct o.project),min(o.observed),max(o.observed),
+        count(*),count(distinct r.repository),count(*)-count(r.repository),min(o.observed),max(o.observed),
         group_concat(distinct o.version),sum(o.elapsed_ms),sum(o.outcome='blocked')
         FROM improvements_v1 i JOIN observations_v1 o ON i.id=o.improvement
+        LEFT JOIN observation_repositories_v1 r ON r.source=o.source
         WHERE ? IS NULL OR i.id=? GROUP BY i.id""",
         (key, key),
     ):
-        uid, component, reason, status, n, repos, first, last, versions, ms, blocks = (
-            row
-        )
+        (
+            uid,
+            component,
+            reason,
+            status,
+            n,
+            repos,
+            unknown,
+            first,
+            last,
+            versions,
+            ms,
+            blocks,
+        ) = row
         category, confidence, action = obs.RULES.get(reason, obs.DEFAULT)
         if reason == "integrity":
             priority, why = (
@@ -138,6 +150,7 @@ def items(db, key=None):
             why=why,
             occurrences=n,
             repositories=repos,
+            unattributed_observations=unknown,
             first=first,
             last=last,
             versions=sorted(versions.split(",")),
@@ -200,9 +213,20 @@ def inspect(ctx: typer.Context, key: str):
     db = ctx.obj[0]
     item = get(db, key)
     item["observations"] = [
-        dict(source=s, observed=t, version=v, outcome=o, parent=p, reference=ref)
-        for s, t, v, o, p, ref in db.execute(
-            "SELECT source,observed,version,outcome,parent,reference FROM observations_v1 WHERE improvement=? ORDER BY observed",
+        dict(
+            source=s,
+            observed=t,
+            version=v,
+            outcome=o,
+            parent=p,
+            reference=ref,
+            project_id=project,
+            repository_id=repository,
+        )
+        for s, t, v, o, p, ref, project, repository in db.execute(
+            """SELECT source,observed,version,outcome,parent,reference,project,repository
+            FROM observations_v1 LEFT JOIN observation_repositories_v1 USING(source)
+            WHERE improvement=? ORDER BY observed""",
             (key,),
         )
     ]
@@ -868,8 +892,10 @@ def metrics(ctx: typer.Context):
             unique=len(rows),
             recurring=[r["id"] for r in rows if r["occurrences"] > 1],
             repositories=db.execute(
-                "SELECT count(distinct project) FROM observations_v1 WHERE improvement IS NOT NULL"
+                """SELECT count(distinct repository) FROM observations_v1
+                JOIN observation_repositories_v1 USING(source) WHERE improvement IS NOT NULL"""
             ).fetchone()[0],
+            unattributed_observations=sum(r["unattributed_observations"] for r in rows),
             by_component=volumes,
             implementation_success=completed / total if total else None,
             recurrence_rate=(recurrences or 0) / resolved if resolved else None,
