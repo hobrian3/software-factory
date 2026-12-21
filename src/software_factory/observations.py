@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 from contextlib import closing
 from functools import cache
 from importlib.metadata import version
@@ -113,6 +114,29 @@ def digest(value):
     return hashlib.sha256(str(value).encode()).hexdigest()
 
 
+def repository_id(repo):
+    """Bind live evidence to this checkout family, never to a later path occupant."""
+    if not repo:
+        return None
+    from .workspace import git
+
+    try:
+        common = Path(
+            os.fsdecode(
+                git(
+                    Path(repo),
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                ).removesuffix(b"\n")
+            )
+        ).resolve(strict=True)
+        info = common.stat()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return None
+    return digest((common, info.st_dev, info.st_ino))
+
+
 def home():
     return Path(
         os.getenv(
@@ -124,6 +148,10 @@ def home():
 
 
 def schema(db):
+    # Keep the original observations table writable by older installations.
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS observation_repositories_v1(source TEXT PRIMARY KEY, repository TEXT NOT NULL)"
+    )
     db.execute(
         "CREATE TABLE IF NOT EXISTS improvement_benchmarks_v1(source TEXT PRIMARY KEY,component TEXT,before_s REAL,after_s REAL,passed INTEGER)"
     )
@@ -156,7 +184,8 @@ def record(
     outcome,
     reason,
     *,
-    project=None,
+    project_id=None,
+    repository=None,
     at=None,
     build=None,
     elapsed=None,
@@ -176,6 +205,13 @@ def record(
         else None
     )
     source = digest(source)
+    # Analyze can win the race to index a committed preparation or image.
+    # A live binding may fill the gap, never replace an existing identity.
+    if re.fullmatch("[0-9a-f]{64}", str(repository)):
+        db.execute(
+            "INSERT OR IGNORE INTO observation_repositories_v1 VALUES(?,?)",
+            (source, repository),
+        )
     if db.execute("SELECT 1 FROM observations_v1 WHERE source=?", (source,)).fetchone():
         return
     key = None
@@ -194,7 +230,7 @@ def record(
             source,
             at,
             build,
-            digest(project) if project else None,
+            project_id if re.fullmatch("[0-9a-f]{64}", str(project_id)) else None,
             component,
             outcome,
             reason,
@@ -241,11 +277,12 @@ def event(component, reason, repo=None, *, success=False, out=None, source=None)
         component,
         "passed" if success else "blocked",
         reason,
-        project=repo,
+        project_id=digest(repo) if repo else None,
+        repository=repository_id(repo),
     )
 
 
-def preparation(db, row):
+def preparation(db, row, *, repo=None):
     key, at, build, project, tool, stage, outcome, reason, ms = row
     if tool not in {"pip", "uv", "npm"} or outcome not in {
         "blocked",
@@ -281,7 +318,8 @@ def preparation(db, row):
         "prepare." + tool,
         outcome,
         reason,
-        project=project,
+        project_id=project,
+        repository=repository_id(repo),
         at=at,
         build=build,
         elapsed=ms,
@@ -332,7 +370,8 @@ def report(db, r, build=None):
         else ""
     )
     common = dict(
-        project=r.get("repo"),
+        project_id=digest(r["repo"]) if r.get("repo") else None,
+        repository=r.get("repository_id"),
         at=r.get("finished") or r.get("submitted"),
         build=r.get("harness_version", build),
         parent=r.get("improvement_id")
@@ -424,7 +463,7 @@ def replay(db, key, result, build=None):
     )
 
 
-def image(db, r, build=None):
+def image(db, r, build=None, *, repo=None):
     category = r["category"]
     reason = {
         "engine_unavailable": "docker_unavailable",
@@ -439,7 +478,8 @@ def image(db, r, build=None):
         "image",
         r["status"],
         reason,
-        project=r["repository"],
+        project_id=r["repository"],
+        repository=repository_id(repo),
         variant=digest((category, r["profile_sha256"])),
         at=r["finished"],
         build=build,

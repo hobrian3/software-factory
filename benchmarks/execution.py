@@ -114,7 +114,7 @@ def machine():
         docker=tool("docker", "version", "--format", "{{.Server.Version}}"),
         images={
             tag: tool("docker", "image", "inspect", "--format", "{{.Id}}", tag)
-            for tag in ("python:3.12-slim", "software-factory-self:0.11.0")
+            for tag in ("python:3.12-slim", "software-factory-self:0.11.1")
         },
     )
     return info
@@ -473,7 +473,7 @@ def main():
         )
         host = machine()
         baseline, old, _ = install(root, "0.9.2", "v0.9.2", house)
-        candidate, new, source = install(root, "0.11.0", None, house)
+        candidate, new, source = install(root, "0.11.1", None, house)
         revision = git(ROOT, "rev-parse", args.self_ref + "^{commit}")
         setup(root, source, ROOT, revision)
         cap = min(4, host["cpu"], host["MemAvailable"] // (1024 * 1024))

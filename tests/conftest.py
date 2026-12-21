@@ -33,10 +33,15 @@ def example():
     return EXAMPLE
 
 
-@pytest.fixture
-def factory(tmp_path, monkeypatch):
+@pytest.fixture(autouse=True)
+def private_state(tmp_path, monkeypatch):
+    # Direct CliRunner calls and installer receipts also need isolated defaults.
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "state"))
 
+
+@pytest.fixture
+def factory():
     def invoke(*args, code=0):
         result = CliRunner().invoke(app, list(map(str, args)))
         assert result.exit_code == code, (result.output, result.exception)

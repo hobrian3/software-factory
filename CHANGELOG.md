@@ -2,6 +2,13 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.11.1 — Operational evidence integrity
+
+[Release notes](.github/releases/v0.11.1.md)
+
+- Keep synthetic update receipts out of operator history.
+- Count Git repositories separately from preparation projects and report missing attribution.
+
 ## v0.11.0 — Evidence-driven continuous improvement
 
 [Release notes](.github/releases/v0.11.0.md)

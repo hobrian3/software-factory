@@ -464,7 +464,7 @@ def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
     profile = external / "discovery-check.toml"
     profile.write_text(
         profile.read_text().replace(
-            "software-factory-self:0.11.0", "software-factory-python:local"
+            "software-factory-self:0.11.1", "software-factory-python:local"
         )
     )
     factory(*cmd, "propose", key)

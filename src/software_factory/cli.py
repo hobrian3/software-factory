@@ -1057,7 +1057,7 @@ def verify_image(
         raise typer.BadParameter("Keep state outside the repository")
     with operation("Image verification", as_json=True), closing(connect(out)) as db:
         result = final_image.record(db, repo, revision(repo), image, verification)
-    observations.capture(out, observations.image, result)
+    observations.capture(out, observations.image, result, repo=repo)
     typer.echo(json.dumps(result, indent=2))
     if result["status"] != "passed":
         raise typer.Exit(2 if result["status"] == "blocked" else 1)

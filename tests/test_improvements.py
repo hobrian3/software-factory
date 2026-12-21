@@ -6,6 +6,7 @@ import pytest
 
 from software_factory import observations as obs
 from software_factory.artifacts import Preparation, Run, connect
+from software_factory.workspace import git
 
 
 def test_migration_and_concurrency(tmp_path, repo):
@@ -18,7 +19,7 @@ def test_migration_and_concurrency(tmp_path, repo):
 
     def store(i):
         Preparation("wheel_download").save(
-            out, repo, str(i % 3), "pip", "blocked", "artifact_path_not_approved"
+            out, repo, obs.digest(i % 3), "pip", "blocked", "artifact_path_not_approved"
         )
 
     with ThreadPoolExecutor(4) as pool:
@@ -57,6 +58,8 @@ def test_rank_and_state(factory, tmp_path, monkeypatch):
     out = tmp_path / "state"
     cmd = ("improvements", "--json")
     for i in range(3):
+        (tmp_path / str(i)).mkdir()
+        git(tmp_path / str(i), "init")
         obs.event(
             "prepare.pip", "artifact_path_not_approved", tmp_path / str(i), out=out
         )
@@ -411,3 +414,125 @@ def test_replay_comparison_evidence(factory, tmp_path):
             "replay_mismatch": 1,
             "unavailable": 1,
         }
+
+
+@pytest.mark.parametrize("analyze_first", [False, True])
+def test_repository_identity_across_sources(
+    factory, tmp_path, repo, example, monkeypatch, analyze_first
+):
+    from software_factory.verification import final_image
+
+    out = tmp_path / "state"
+    linked = tmp_path / "linked"
+    alias = tmp_path / "alias"
+    alias.symlink_to(repo)
+    git(repo, "worktree", "add", "--detach", str(linked), "HEAD")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", str(repo), str(clone))
+    identity = obs.repository_id(repo)
+    assert identity and identity == obs.repository_id(alias) == obs.repository_id(
+        linked
+    )
+    assert identity != obs.repository_id(clone)
+    assert obs.repository_id(tmp_path / "missing") is None
+
+    if analyze_first:
+        capture = obs.capture
+
+        def interleave(state, fn, *args, **kwargs):
+            # Source rows are committed before the best-effort projection.
+            with closing(connect(state)) as other, other:
+                obs.schema(other)
+                obs.analyze(other, state)
+            capture(state, fn, *args, **kwargs)
+
+        monkeypatch.setattr(obs, "capture", interleave)
+    factory("onboard", "--repo", alias)
+    for name, tool in [("backend", "pip"), ("backend", "uv"), ("frontend", "npm")]:
+        Preparation("lock").save(
+            out, repo, obs.digest(repo / name), tool, "blocked", "lock_rejected"
+        )
+    key = factory(
+        "run",
+        "--repo",
+        linked,
+        "--demo",
+        "--queue-only",
+        "--task",
+        example / "task.toml",
+    ).split()[1]
+    with closing(connect(out)) as db:
+        run = Run.load(out, db, key)
+        run.finish("blocked", error="Worker interrupted")
+        assert run.report["repository_id"] == identity
+    profile = tmp_path / "image.toml"
+    profile.write_text(
+        'platform="linux/amd64"\nuid=10001\ntimeout_seconds=2\nprobe_id="sha256:'
+        + "1" * 64
+        + '"\nport=8000\npath="/"\nstatus=200\nfield="ok"\nvalue="yes"\n'
+    )
+    monkeypatch.setattr(
+        final_image,
+        "check",
+        lambda *_: dict(status="blocked", category="image_unavailable"),
+    )
+    result = json.loads(
+        factory(
+            "verify-image",
+            "fixture:demo",
+            "--verification",
+            profile,
+            "--repo",
+            linked,
+            code=2,
+        )
+    )
+    assert not result["candidate_eligible"]
+    cmd = ("improvements", "--json")
+    for _ in range(2):
+        factory(*cmd, "analyze")
+    stats = json.loads(factory(*cmd, "metrics"))
+    assert stats["repositories"] == 1 and stats["unattributed_observations"] == 0
+    with closing(connect(out)) as db:
+        rows = db.execute("""SELECT component,project,repository FROM observations_v1
+            LEFT JOIN observation_repositories_v1 USING(source)""").fetchall()
+        assert len(rows) == 6 and {r[2] for r in rows} == {identity}
+        assert {r[1] for r in rows if r[0].startswith("prepare.")} == {
+            obs.digest(repo / "backend"),
+            obs.digest(repo / "frontend"),
+        }
+        assert str(tmp_path) not in str(rows)
+    Preparation("lock").save(
+        out, clone, obs.digest(clone), "pip", "blocked", "lock_rejected"
+    )
+    item = next(
+        i for i in json.loads(factory(*cmd, "list")) if i["component"] == "prepare.pip"
+    )
+    assert item["repositories"] == item["occurrences"] == 2
+    assert json.loads(factory(*cmd, "metrics"))["repositories"] == 2
+
+
+def test_historical_repository_unknown(factory, tmp_path, repo):
+    out = tmp_path / "state"
+    with closing(connect(out)) as db, db:
+        obs.schema(db)
+        old = dict(
+            run_id="1" * 32,
+            repo=str(repo),
+            status="blocked",
+            error="Worker interrupted",
+        )
+        saved = json.dumps(old)
+        db.execute("INSERT INTO tasks VALUES(?,?,?)", (old["run_id"], "blocked", saved))
+        db.execute("DROP TABLE observation_repositories_v1")
+    cmd = ("improvements", "--json")
+    for _ in range(2):
+        factory(*cmd, "analyze")
+    (item,) = json.loads(factory(*cmd, "list"))
+    detail = json.loads(factory(*cmd, "inspect", item["id"]))
+    assert detail["repositories"] == 0 and detail["unattributed_observations"] == 1
+    (observation,) = detail["observations"]
+    assert observation["repository_id"] is None
+    assert observation["project_id"] == obs.digest(repo)
+    with closing(connect(out)) as db:
+        assert db.execute("SELECT report FROM tasks").fetchone() == (saved,)
