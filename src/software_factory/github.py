@@ -13,7 +13,7 @@ from . import updates, workspace
 from .artifacts import now
 
 
-def api(endpoint, payload=None, *, host="github.com"):
+def api(endpoint, payload=None, *, host="github.com", method="POST"):
     if updates.offline():
         raise ValueError("GitHub unavailable offline")
     # No repository configuration, prompts, credentials in arguments or raw errors.
@@ -33,7 +33,7 @@ def api(endpoint, payload=None, *, host="github.com"):
     env.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
     try:
         if payload is not None:
-            args.extend(["--method", "POST", "--input", "-"])
+            args.extend(["--method", method, "--input", "-"])
         result = subprocess.run(
             args,
             cwd="/",

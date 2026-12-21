@@ -106,6 +106,7 @@ def drain(
     jobs=1,
     per_repo=1,
     installation_lock=None,
+    intake=None,
 ):
     with (out / "worker.lock").open("a") as lock:
         try:
@@ -116,6 +117,8 @@ def drain(
             return
         if review_evidence:
             run = Run.load(out, db, resume_id)
+            if run.report.get("intake"):
+                raise ValueError("Reconcile through the issue watcher")
             if run.report["status"] != "blocked":
                 raise ValueError("Only blocked reviews can receive evidence")
             link_evidence(run, review_evidence)
@@ -140,6 +143,8 @@ def drain(
             recover(Run.load(out, db, key))
         if resume_id:
             run = Run.load(out, db, resume_id)
+            if run.report.get("intake"):
+                raise ValueError("Reconcile through the issue watcher")
             if run.report["status"] != "blocked":
                 raise ValueError("Only blocked runs can resume")
             r = run.report
@@ -172,12 +177,16 @@ def drain(
             locks = (lock.fileno(),)
             if installation_lock is not None:
                 locks += (installation_lock,)
-            return parallel(out, db, jobs, per_repo, locks)
+            return parallel(out, db, jobs, per_repo, locks, intake)
         while True:
             for (key,) in db.execute(
                 "SELECT id FROM tasks WHERE status='queued' ORDER BY rowid"
             ):
                 run = Run.load(out, db, key)
+                if bool(run.report.get("intake")) != bool(intake):
+                    continue
+                if intake and not intake(run):
+                    continue
                 if not waiting(db, run.report.get("after", ())):
                     break
             else:
@@ -275,7 +284,7 @@ def launch(out, key, locks):
     )
 
 
-def parallel(out, db, jobs, per_repo, locks):
+def parallel(out, db, jobs, per_repo, locks, intake=None):
     active = {}
     stopped = None
 
@@ -313,6 +322,8 @@ def parallel(out, db, jobs, per_repo, locks):
                     if stopped or len(active) == jobs:
                         break
                     run = Run.load(out, db, key)
+                    if bool(run.report.get("intake")) != bool(intake):
+                        continue
                     after = run.report.get("after", ())
                     if any(k in active for k in after) or waiting(db, after):
                         continue
@@ -340,6 +351,8 @@ def parallel(out, db, jobs, per_repo, locks):
                         deferred.setdefault(repo, []).append(access)
                         continue
                     if stopped:
+                        continue
+                    if intake and not intake(run):
                         continue
                     # Run.save compares the original SQLite report in a short transaction.
                     run.transition("running", started=now())

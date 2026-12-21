@@ -82,3 +82,9 @@ Only `onboard --write` below writes target configuration. Commands can save priv
 Functional delivery needs a failing baseline. For behavior-preserving refactors, [verify and review your edits](docs/getting-started.md#everyday-workflows). Optional live review can incur charges even with scripted implementation.
 
 [Operator reference](docs/reference.md) · [Architecture](docs/architecture.md) · [Examples and recovery](examples/events/README.md) · [Upgrades](docs/reference.md#upgrades-and-rollback) · [Changelog](CHANGELOG.md) · [Contributing](AGENTS.md) · [License](LICENSE)
+
+## GitHub issue delivery
+
+Start with `factory issues sync --repo .` and `factory issues list --repo .` for a read-only GitHub inbox. Follow the [one-time operator setup](docs/reference.md#github-issue-delivery) to authorize execution, publication and merge separately.
+
+With a private policy, run `factory issues watch --repo . --policy "$policy" --interval 60`. A trusted maintainer labels an issue `factory` after its last edit. Codex plans and implements the change. Factory isolates the work, verifies it against external checks, bounds repairs and requires independent review before opening a linked PR. Keep `merge = false` for human integration. Opt in to protected merging only after qualifying the repository’s checks and review rules.
