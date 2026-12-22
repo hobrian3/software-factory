@@ -79,8 +79,8 @@ def verified(run):
     return m, review
 
 
-def candidate(run, folder):
-    if run.report.get("cleanup"):
+def candidate(run, folder, *, move=None):
+    if run.report.get("cleanup") and not move:
         raise ValueError(
             "Local cleanup only. Draft publication and automatic merge are unsupported."
         )
@@ -117,6 +117,17 @@ def candidate(run, folder):
         changes.append(dict(path=path, mode=mode, type="blob", content=content))
     if not changes:
         raise ValueError("Empty draft")
+    if move:
+        if (
+            tree != move["tree"]
+            or r["patch_sha256"] != move["patch_sha256"]
+            or [c["path"] for c in changes] != [move["plan"]["path"]]
+            or m["cleanup"]["tree"] != tree
+            or r["execution_type"] != "maintenance"
+            or review["execution_type"] != "live"
+            or review["provider"] not in LIVE_REVIEWERS
+        ):
+            raise ValueError("Verified rename and live independent review required")
     live = (
         r["execution_type"] == review["execution_type"] == "live"
         and r["agent"] in LIVE_AGENTS
@@ -236,6 +247,7 @@ def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
             draft=issue_body is None,
             title="Verified Factory change " + plan["tree"][:12],
             body=issue_body
+            or plan.get("cleanup_summary")
             or "Deterministic verification and enforced review passed. Human review required."
             + (
                 " Factory improvement " + plan["improvement"]
@@ -331,3 +343,56 @@ def automatic(run):
                 f"Draft pending. Inspect with factory draft {run.path.name}",
                 file=sys.stderr,
             )
+
+
+def cleanup_draft(run, key):
+    """Explicit operator action. Separate from automatic issue integration."""
+    from ..maintenance.delivery import active
+
+    repo = Path(run.report["repo"])
+    request = github.read(repo)
+    if not request or updates.offline():
+        raise ValueError("Online mode and repository draft approval required")
+    path = run.path / "draft.json"
+    with (run.path.parent / "draft.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        def authorize():
+            github.recheck(repo, request)
+            data, _ = active(run)
+            if (
+                run.report["cleanup"] != key
+                or not data.get("move_policy")
+                or data["plan"]["branch"] != request["base"]
+                or data["reviewer"] not in LIVE_REVIEWERS
+            ):
+                raise ValueError(
+                    "Only approved link repairs with live review can publish"
+                )
+            if data.get("destination") != {
+                k: request[k] for k in ("repository_id", "host", "target")
+            }:
+                raise ValueError("No link repair permission for this GitHub repository")
+            verified(run)
+            return data
+
+        data = authorize()
+        with TemporaryDirectory() as folder:
+            plan, changes = candidate(run, Path(folder), move=data)
+        plan.update(
+            request,
+            cleanup_summary="Repair a moved Markdown link in `"
+            + data["plan"]["path"]
+            + "`. Independent acceptance, pytest integrity and review passed. Human integration required.",
+        )
+        state = (
+            json.loads(path.read_text())
+            if path.exists()
+            else dict(plan=plan, status="pending")
+        )
+        if state["plan"] != plan:
+            raise ValueError("Publication identity changed")
+        if state["status"] != "submitted":
+            write(path, state)
+            submit(path, plan, changes, state, authorize=authorize)
+        return state

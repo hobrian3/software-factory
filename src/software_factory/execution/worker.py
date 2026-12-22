@@ -52,6 +52,9 @@ def execute(run: Run):
         else:
             signal.setitimer(signal.ITIMER_REAL, r["run_timeout_seconds"])
         task = Task.load(checked(run.path / "task.toml", r["task_sha256"]))
+        from ..maintenance.architecture import scope
+
+        r["architecture_impact"] = scope(task.allowed_paths)
         spec = parse(
             checked(
                 run.path / "verification.toml", r["verification_sha256"]

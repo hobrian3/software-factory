@@ -557,3 +557,98 @@ def test_cleanup_conflict_sets(pilot, repo, tmp_path):
         first, second, other = [scope(Run.load(out, db, run)) for run in runs]
     assert conflicts(first, second)
     assert not conflicts(first, other)
+
+
+def test_unavailable_runtime_is_separate(pilot, monkeypatch):
+    from software_factory.maintenance import cleanup
+
+    def unavailable(*args):
+        raise ValueError("Docker engine unavailable")
+
+    monkeypatch.setattr(cleanup, "resolve", unavailable)
+    assert "Docker engine unavailable" in pilot[1](GUIDE, code=2)
+    assert "Unsupported or protected path" in pilot[1](
+        DELETE.replace("_legacy.py", "../bad.py"), code=2
+    )
+
+
+@pytest.mark.docker
+def test_verified_rename_draft(pilot, repo, tmp_path, factory, monkeypatch):
+    from test_drafts import TARGET, GitHub
+
+    from software_factory import github, observations, updates
+    from software_factory.agents.reviewer import CodexReviewer
+
+    cmd, _ = pilot
+    git(repo, "branch", "-M", "main")
+    git(repo, "remote", "add", "origin", "https://github.com/" + TARGET)
+    (repo / "Guide.md").write_text("[start](old.md)\n")
+    (repo / "old.md").write_text("A unique document")
+    commit(repo)
+    (repo / "old.md").rename(repo / "new.md")
+    commit(repo)
+    factory("maintenance", "assess", "--repo", repo, "--revision", "HEAD", "--json")
+    finding = next(
+        f["id"] for f in cmd("list")["observations"] if f["rule"] == "DOC_LINK"
+    )
+    policy = private(
+        tmp_path / "repair.toml",
+        f'repository="{observations.repository_id(repo)}"\noperation="repair_link"\nbranch="main"\nlimit=1\ndraft_repository_id=77\ndraft_host="github.com"\ndraft_target="{TARGET}"\npath="Guide.md"',
+    )
+    item = cmd(
+        "repair-link",
+        finding,
+        "--plan",
+        policy,
+        "--verification",
+        tmp_path / "verification.toml",
+        "--reviewer",
+        "codex",
+    )
+    key = item["id"]
+    assert item["proposal"]["plan"]["links"] == {"old.md": "new.md"}
+    cmd("approve", key)
+    run = cmd("queue", key)["run"]
+    monkeypatch.setattr(
+        CodexReviewer, "review", lambda *_: (tmp_path / "1.json").read_bytes()
+    )
+    monkeypatch.setattr(updates, "offline", lambda: False)
+    monkeypatch.setattr(updates, "notify", lambda: None)
+    remote = GitHub(repo)
+    remote.path = "Guide.md"
+
+    def api(endpoint, payload=None, **kwargs):
+        value = remote(endpoint, payload, **kwargs)
+        if endpoint == "repos/" + TARGET:
+            value.update(id=77, default_branch="main", permissions={"push": True})
+        return value
+
+    monkeypatch.setattr(github, "api", api)
+    monkeypatch.setattr(github, "read", lambda repo: None)
+    factory("worker")
+    report = json.loads(factory("inspect", run))
+    assert report["status"] == "passed", report.get("error")
+    assert json.loads(factory("replay", run))["matches"]
+    assert "draft approval required" in cmd("draft", key, code=2)
+    assert not remote.calls
+    monkeypatch.setattr(
+        github,
+        "read",
+        lambda repo, **kwargs: dict(
+            host="github.com",
+            target=TARGET,
+            base="main",
+            remote="origin",
+            repository_id=77,
+            approved_at="today",
+        ),
+    )
+    remote.fail = "pulls"
+    assert "Check private inputs" in cmd("draft", key, code=2)
+    for _ in range(2):
+        assert cmd("draft", key)["status"] == "submitted"
+    assert (
+        len(remote.prs) == 1 and sum(k.endswith("/pulls") for k, _ in remote.calls) == 1
+    )
+    cmd("revoke", key)
+    assert "Draft requires" in cmd("draft", key, code=2)

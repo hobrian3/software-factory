@@ -105,6 +105,21 @@ def prepare(run: Run, *, standalone: bool):
             "challenge": "Map each new or changed assertion in the diff to an approved requirement. Identify plausible wrong implementations that pass and material missing edge cases. Cite concrete evidence. Report ambiguous expectations as insufficient evidence. Flags alone prove no defect.",
         }
     if doc := m["original"].get("maintenance"):
+        if "architecture" in doc:
+            summary["architecture"] = dict(
+                doc["architecture"],
+                findings=[
+                    {k: f[k] for k in ("rule", "path", "line", "symbol", "change")}
+                    for f in doc["findings"]
+                    if f["rule"].startswith("ARCH_")
+                ][:20],
+            )
+            if doc["architecture"]["affected"]:
+                name = f"attempts/{m['attempt']:03d}/verification.json"
+                saved = json.loads(
+                    replay.read_checked(run.path / name, m["artifacts"][name])
+                )
+                summary["untrusted_design_proposal"] = saved["design_proposal"]
         summary["maintenance"] = dict(
             documentation=doc["documentation"],
             guides=doc["guides"],

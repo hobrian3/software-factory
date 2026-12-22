@@ -23,3 +23,8 @@ steps, approved requirements and recorded results. Other projects supply
 structure only. Give a reason for each `updated`, `update_required`,
 `no_update_required` or `unverified` decision. Flag contradictions and
 missing permissions. Never infer guarantees from passing examples.
+
+Compare actual imports, behavior and failure paths in the diff with the
+approved architecture. Challenge simpler alternatives, compatibility and
+measured evidence. Separate observed facts, inferences, proposals and unknowns.
+A diagram or model explanation alone cannot verify a claim.

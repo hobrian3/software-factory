@@ -68,7 +68,7 @@ def history(p):
     raise ValueError("Incomplete merge history")
 
 
-def summary(db, owner):
+def summary(db, owner, offset=0, limit=20):
     row = db.execute(
         "SELECT last_scan, revision, reason FROM maintenance_schedule WHERE owner=?",
         (owner,),
@@ -77,12 +77,31 @@ def summary(db, owner):
     count = db.execute(
         "SELECT count(*) FROM maintenance_merges WHERE owner=? AND covered=0", (owner,)
     ).fetchone()[0]
-    recent = db.execute(
-        "SELECT result FROM maintenance_reports WHERE owner=? ORDER BY rowid DESC LIMIT 3",
+    latest = db.execute(
+        "SELECT result FROM maintenance_reports WHERE owner=? AND kind='automatic' ORDER BY rowid DESC LIMIT 1",
         (owner,),
+    ).fetchone()
+    scan = json.loads(latest[0]) if latest else {}
+    total = db.execute(
+        "SELECT COUNT(*) FROM cleanup_findings WHERE owner=?", (owner,)
+    ).fetchone()[0]
+    rows = db.execute(
+        "SELECT id,status,body FROM cleanup_findings WHERE owner=? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+        (owner, limit, offset),
     )
-    reports = [json.loads(r[0]) for r in recent]
+    poll = db.execute(
+        "SELECT observed,policy FROM maintenance_poll WHERE owner=?", (owner,)
+    ).fetchone()
     return dict(
+        last_complete_poll=poll[0] if poll else None,
+        observed_policy=poll[1] if poll else None,
+        recent_scans=[
+            dict(id=i, kind=k)
+            for i, k in db.execute(
+                "SELECT id,kind FROM maintenance_reports WHERE owner=? ORDER BY rowid DESC LIMIT 20",
+                (owner,),
+            )
+        ],
         repository=owner,
         status="unverified"
         if reason
@@ -94,12 +113,16 @@ def summary(db, owner):
         revision=revision,
         pending=count,
         next_eligible=None if last is None else last + WEEK,
+        latest_automatic={
+            k: scan[k]
+            for k in ("head", "status", "review_status", "reason", "review")
+            if k in scan
+        },
+        total=total,
+        offset=offset,
         findings=[
-            dict(f, revision=r["head"])
-            for r in reports
-            for f in r["findings"]
-            if f["change"] != "pre_existing"
-        ][:20],
+            dict(json.loads(body), id=key, state=status) for key, status, body in rows
+        ],
     )
 
 
@@ -142,6 +165,10 @@ def tick(db, p, read, scan, clock=time.time):
         if known.keys() - ids:
             db.rollback()
             return mark("incomplete_history")
+        db.execute(
+            "INSERT OR REPLACE INTO maintenance_poll VALUES(?,?,?)",
+            (owner, int(clock()), p.maintenance_sha256),
+        )
         first = not row or not row[5]
         db.execute(
             "UPDATE maintenance_schedule SET initialized=1 WHERE owner=?", (owner,)
@@ -182,10 +209,12 @@ def tick(db, p, read, scan, clock=time.time):
             "UPDATE maintenance_schedule SET attempts=0,last_scan=?,revision=?,reason='completed' WHERE owner=?",
             (int(clock()), sha, owner),
         )
+    if result["status"] == "failed":
+        return "completed_with_violations"
     return "completed"
 
 
-def poll(repo, p, base):
+def poll(repo, p, base, valid=None):
 
     out = observations.home().resolve()
     if not p.maintenance_sha256:
@@ -215,8 +244,19 @@ def poll(repo, p, base):
         def scan(sha):
             root = out / "issue-bases" / key if p.execute else repo
             config = approved(root, sha, p.maintenance_sha256)
-            return rules.compare(
+            result = rules.compare(
                 root, p.checkout, None, sha, config, p.maintenance_sha256
             )
+
+            if (
+                getattr(p, "maintenance_review", None)
+                and result["status"] != "unverified"
+            ):
+                from . import reviewed
+
+                reviewed(
+                    db, repo, root, p.maintenance_review, result, "scheduled", valid
+                )
+            return result
 
         return tick(db, p, read, scan)

@@ -225,7 +225,16 @@ def test_operator_guides():
     grant = Grant.model_validate(policy | overrides)
     assert not (grant.execute or grant.publish or grant.merge)
     assert grant.issue_agents["200"]["reviewer"].agent == "copilot"
-    (mapping,) = examples("maintenance.md")
+    from software_factory.harness.config import Harness
+    from software_factory.maintenance.comparison import Experiment
+
+    mapping, verification, experiment = examples("maintenance.md")
+    plan = Experiment.model_validate(experiment)
+    profile = Harness.model_validate(verification["harness"])
+    assert (
+        profile.data.command == ["python", "-B", plan.path]
+        and profile.test_integrity.mode == "enforce"
+    )
     assert Policy.model_validate(mapping).interfaces[0].guide == "Guide.md"
     (cleanup,) = examples("cleanup.md")
     assert [r.name for r in Plan.model_validate(cleanup).removals] == [

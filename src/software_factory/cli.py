@@ -201,6 +201,9 @@ def run(
     repo: Path = typer.Option(..., exists=True, resolve_path=True, file_okay=False),
     task: Path = typer.Option(..., exists=True, dir_okay=False),
     verification: Path | None = None,
+    maintenance_sha256: str | None = typer.Option(
+        None, help="Pin reviewed maintenance policy at the task base."
+    ),
     requirements: Annotated[
         Path | None,
         typer.Option(
@@ -308,6 +311,15 @@ def run(
                 "Keep verification and artifacts outside the target repository"
             )
         base = revision(repo)
+        maintenance_settings = {}
+        if maintenance_sha256:
+            from .observations import repository_id
+
+            maintenance.approved(repo, base, maintenance_sha256)
+            maintenance_settings["maintenance_selection"] = [
+                repository_id(repo),
+                maintenance_sha256,
+            ]
         warning = False
         if not no_draft_pr and not demo and review == "enforced" and request is None:
             try:
@@ -351,6 +363,7 @@ def run(
                 files.pop("acceptance.py"),
                 extra_inputs=files,
                 **approval,
+                **maintenance_settings,
                 repo=str(repo),
                 task_id=definition.id,
                 agent_model=agent_model,

@@ -13,7 +13,7 @@ from ..artifacts import Run, connect, now
 from ..harness.config import Harness, inputs, parse, resolve
 from ..models import Task
 from . import ERRORS, app, rules, schema
-from .operations import Plan, apply, derive, require, sha
+from .operations import Plan, apply, derive, protect_decisions, require, sha
 
 
 def digest(data):
@@ -35,7 +35,7 @@ def capture(db, result):
         db.execute(
             """INSERT INTO cleanup_findings VALUES(?,?,?,?,?)
             ON CONFLICT(owner,id) DO UPDATE SET body=excluded.body,status='observed'
-            WHERE cleanup_findings.status IN ('resolved','superseded')""",
+            WHERE cleanup_findings.status IN ('resolved','superseded','observed')""",
             (
                 result["repository"],
                 identity,
@@ -93,8 +93,16 @@ def check_branch(repo, branch):
     return workspace.revision(repo, "refs/heads/" + branch)
 
 
-def propose(repo, plan_path, verification, fixtures, reviewer, finding):
-    plan = Plan.model_validate(tomllib.loads(private(repo, plan_path)))
+def propose(repo, plan_path, verification, fixtures, reviewer, finding, repair=False):
+    from .links import plan_for
+
+    raw = private(repo, plan_path)
+    settings = tomllib.loads(raw)
+    plan = (
+        plan_for(repo, raw, observations.repository_id(repo), finding)
+        if repair
+        else Plan.model_validate(settings)
+    )
     base = check_branch(repo, plan.branch)
     require(workspace.revision(repo) == base, "Select the integrated branch at HEAD")
     require(
@@ -105,7 +113,6 @@ def propose(repo, plan_path, verification, fixtures, reviewer, finding):
         "Only scripted review uses a private fixture directory",
     )
     review_hash = sha(private(repo, fixtures / "1.json").encode()) if fixtures else None
-    _, _, checks = profile(repo, verification)
     target, proof = derive(repo, base, plan)
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "source"
@@ -145,7 +152,20 @@ def propose(repo, plan_path, verification, fixtures, reviewer, finding):
                 ),
                 "Targeted finding still present",
             )
+    _, _, checks = profile(repo, verification)
     return dict(
+        **(
+            {
+                "move_policy": str(plan_path.absolute()),
+                "move_digest": digest(raw),
+                "destination": {
+                    k: settings.get("draft_" + k)
+                    for k in ("repository_id", "host", "target")
+                },
+            }
+            if repair
+            else {}
+        ),
         version=1,
         owner=observations.repository_id(repo),
         base=base,
@@ -169,6 +189,16 @@ def retirements(data):
 
 
 def recheck(db, repo, data):
+    if "move_policy" in data:
+        from .links import plan_for
+
+        raw = private(repo, Path(data["move_policy"]))
+        require(
+            digest(raw) == data["move_digest"]
+            and plan_for(repo, raw, data["owner"], data["finding"]).model_dump()
+            == data["plan"],
+            "Link authority changed",
+        )
     if data["finding_id"]:
         require(
             db.execute(
@@ -183,6 +213,7 @@ def recheck(db, repo, data):
         and check_branch(repo, plan.branch) == workspace.revision(repo) == data["base"],
         "Stale cleanup base or repository",
     )
+    protect_decisions(rules.policy(repo, data["base"])[0], plan.path)
     raw, files, checks = profile(repo, Path(data["verification"]))
     require(checks == data["checks"], "Verification changed")
     if data["fixtures"]:
@@ -257,7 +288,7 @@ def handle(db, out, repo, action, key, plan, verification, fixtures, reviewer, r
                 )
             ],
         )
-    if action == "propose":
+    if action in ("propose", "repair-link"):
         require(plan and verification, "Supply --plan and --verification")
         finding = None
         if key:
@@ -271,7 +302,15 @@ def handle(db, out, repo, action, key, plan, verification, fixtures, reviewer, r
                 finding["rule"] not in ("PACKAGE_REVIEW", "COMPAT_NOTE"),
                 "Requires a supported migration and clean-install evidence",
             )
-        data = propose(repo, plan, verification, fixtures, reviewer, finding)
+        data = propose(
+            repo,
+            plan,
+            verification,
+            fixtures,
+            reviewer,
+            finding,
+            action == "repair-link",
+        )
         data["finding_id"] = key
         key = digest(data)
         cause = digest(
@@ -317,6 +356,14 @@ def handle(db, out, repo, action, key, plan, verification, fixtures, reviewer, r
             ).fetchone()[0],
             proposal=data,
         )
+    if action == "draft":
+        from ..execution.drafts import cleanup_draft
+
+        require(
+            status == "queued" and data.get("move_policy"),
+            "Draft requires a verified authorized rename repair",
+        )
+        return cleanup_draft(Run.load(out, db, run), key)
     if action == "queue":
         return dict(run=enqueue(db, out, repo, key, data))
     if action == "approve":
@@ -371,7 +418,7 @@ def cleanup(
     reviewer: str | None = None,
     retire: list[str] | None = typer.Option(None, "--retire"),
 ):
-    """Local list, propose, inspect, dismiss, approve, revoke, queue or resolve. Queue authorizes worker review. No publishing."""
+    """List, propose, repair-link, inspect, dismiss, approve, revoke, queue, draft or resolve. Draft publishes an approved link repair only."""
     from ..issue_delivery import Hold, external
 
     try:

@@ -743,7 +743,7 @@ improvements list inspect analyze dismiss reopen confirm propose approve reprodu
 issues sync list draft watch run setup retry reconcile
 eval list run compare review
 bundle create inspect verify
-maintenance check assess status cleanup
+maintenance check assess status cleanup release compare
 ```
 
 ## Maintenance

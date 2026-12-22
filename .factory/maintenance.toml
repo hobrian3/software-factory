@@ -1,5 +1,12 @@
 version = 1
-exclude = ["vendor", "generated"]
+exclude = ["vendor","generated"]
+suggestions = true
+
+[release]
+guide = "docs/reference.md"
+heading = "## Offline installation"
+version = "0.15.1"
+archives = ["software-factory-VERSION-offline-linux-amd64.tar.gz", "software-factory-VERSION-offline-macos-arm64.tar.gz"]
 
 [[interfaces]]
 source = "src/software_factory/cli.py"
@@ -12,3 +19,9 @@ source = "src/software_factory/issue_delivery.py"
 symbol = "Grant"
 settings = ["jobs", "batch", "retries", "merge", "publish"]
 guide = "docs/reference.md"
+
+[[boundaries]]
+source = "src/software_factory/harness/config.py"
+decision = "docs/decisions/001-image-resolution.md"
+sha256 = "b301a26d8849a525461dbf1741b6d3dd3d0a96ec4de47d15fdfdce3b890571a2"
+forbidden = ["software_factory.agents", "software_factory.github", "..agents", "..github"]
