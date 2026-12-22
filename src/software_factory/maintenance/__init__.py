@@ -24,6 +24,15 @@ ERRORS = (
 
 
 def schema(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS cleanup_findings(owner TEXT,id TEXT,cause TEXT,body TEXT,status TEXT,PRIMARY KEY(owner,id))"
+    )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS cleanup_requests(owner TEXT,id TEXT,cause TEXT,body TEXT,status TEXT,run TEXT,approval TEXT,integration TEXT,PRIMARY KEY(owner,id))"
+    )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS cleanup_active ON cleanup_requests(owner,cause) WHERE status NOT IN ('revoked','resolved','dismissed')"
+    )
     db.execute("""CREATE TABLE IF NOT EXISTS maintenance_reports(
     owner TEXT,id TEXT,kind TEXT,result TEXT,PRIMARY KEY(owner,id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS maintenance_schedule(
@@ -33,6 +42,7 @@ def schema(db):
 
 
 def store(db, result, kind):
+    cleanup.capture(db, result)
     data = json.dumps(result, sort_keys=True)
     db.execute(
         "INSERT OR IGNORE INTO maintenance_reports VALUES(?,?,?,?)",
@@ -186,3 +196,6 @@ def candidate(root, base, selection, result):
             ]
             result.update(status="failed", output="\n".join(actions[:10]))
     return evidence
+
+
+from . import cleanup as cleanup  # noqa: E402

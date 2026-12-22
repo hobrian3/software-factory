@@ -4,7 +4,8 @@ Minor versions mark engineering capabilities. Patch versions cover compatible fi
 
 ## v0.15.0 — Repository maintenance
 
-- Check documentation drift and Python complexity, coordinate mapped guides and assess merged work. [Release notes](.github/releases/v0.15.0.md)
+- Check documentation drift and Python complexity, coordinate mapped guides and assess merged work.
+- Prepare a [local cleanup patch](docs/cleanup.md) after explicit approval. Test retirement requires individual identity and content approval. [Release notes](.github/releases/v0.15.0.md)
 
 ## v0.14.0 — Pytest integrity
 

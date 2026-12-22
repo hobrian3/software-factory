@@ -1,6 +1,16 @@
-# Event processor examples
+# Try a scripted delivery
 
-Run the [reusable setup](../../README.md#run-the-demo) from the factory root. The target is a committed copy of `repo/`. The acceptance files and scripted proposals stay outside it.
+Start at the root of an [installed Software Factory checkout](../../docs/getting-started.md#1-install-and-prepare-the-check-image)
+in a fresh shell with Docker running. Review the [trusted acceptance checks](acceptance/test_events.py)
+before running them. Setup creates a committed copy of `repo/` in `.demo`.
+The checks and scripted proposals stay outside it. Setup reuses an unchanged
+copy. If it detects edits, move the copy aside and preserve your work.
+
+```sh
+docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
+sh examples/events/setup.sh
+export FACTORY_HOME="$(mktemp -d)"
+```
 
 ## Deduplication and recovery
 
@@ -9,9 +19,11 @@ factory run --demo --repo examples/events/.demo \
   --task examples/events/task.toml --verification examples/events/verification.toml
 ```
 
-The first fixture accepts blank IDs and invalid payloads. The second validates events before deduplication. The scripted agent selects proposals by attempt number and ignores diagnostics.
+Expect a pass after two attempts. The target stays unchanged. The first fixture accepts blank IDs and invalid payloads. The second validates events before deduplication. The scripted agent selects proposals by attempt number and ignores diagnostics.
 
-- With default retries, inspect the failed attempt and successful repair using `factory inspect RUN_ID`.
+- Replace `RUN_ID` with the printed ID. Use `factory inspect RUN_ID` to compare attempts and `factory diff RUN_ID` to read the patch.
+- Run `FACTORY_OFFLINE=1 factory replay RUN_ID` in the same shell. Keep the original Git history, images and [matching verification environment](../../docs/architecture.md#replay).
+- When finished with the examples, use `unset FACTORY_HOME` to return to normal state. This preserves the temporary evidence.
 - Append `--max-retries 0` to stop after the first failure and exit 1.
 - Replace `--demo` with `--agent codex` for a live run after authentication. Generation may vary.
 

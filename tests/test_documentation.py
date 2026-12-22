@@ -115,9 +115,18 @@ def test_install_choices_and_offline_transfer():
     current = reference.split("## Offline installation")[1].split(
         "### Published v0.6.0 installer"
     )[0]
-    for target in ("linux-amd64", "macos-arm64"):
-        assert f"software-factory-0.11.2-offline-{target}.tar.gz" in current
-    assert "/releases/tag/v0.11.2" in current
+    from software_factory.distribution import TARGETS
+
+    assert "/releases/latest)" in current
+    assert set(re.findall(r"`software-factory-([^\s`]+)\.tar\.gz", current)) == {
+        f"VERSION-offline-{target}" for target in TARGETS.values()
+    }
+    assert "/releases/tag/" not in current
+    assert (
+        current.index("shasum -a 256 -c -")
+        < current.index("tar -xzf")
+        < current.index("./install.sh")
+    )
     assert "SHA256SUMS" in current
     procedure = reference.split("## Offline verification")[1].split(
         "## Offline installation"
@@ -197,3 +206,32 @@ def test_issue_role_guide():
         **fragment,
     )
     assert parsed.agents.reviewer.profile == "plain"
+
+
+def test_operator_guides():
+    import tomllib
+
+    from software_factory.issue_delivery import Grant
+    from software_factory.maintenance.operations import Plan
+    from software_factory.maintenance.rules import Policy
+
+    def examples(name):
+        text = (ROOT / "docs" / name).read_text()
+        return [
+            tomllib.loads(raw) for raw in re.findall(r"```toml\n(.*?)```", text, re.S)
+        ]
+
+    _, policy, overrides = examples("github-delivery.md")
+    grant = Grant.model_validate(policy | overrides)
+    assert not (grant.execute or grant.publish or grant.merge)
+    assert grant.issue_agents["200"]["reviewer"].agent == "copilot"
+    (mapping,) = examples("maintenance.md")
+    assert Policy.model_validate(mapping).interfaces[0].guide == "Guide.md"
+    (cleanup,) = examples("cleanup.md")
+    assert [r.name for r in Plan.model_validate(cleanup).removals] == [
+        "test_duplicate",
+        "test_preview",
+    ]
+    readme = (ROOT / "README.md").read_text()
+    assert "Automatic merging is off by default" in readme
+    assert "never merges" not in readme.lower()

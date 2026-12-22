@@ -73,6 +73,8 @@ def record(run: Run, root: Path, result: dict):
         "original": outcome_fields(result),
         "attempt": result["number"],
     }
+    if r.get("cleanup"):
+        manifest["cleanup"] = r["cleanup_record"]
     if "requirements" in r:
         manifest["requirements"] = r["requirements"]
     if "requirements" in r or "test_integrity" in result:
@@ -116,6 +118,15 @@ def recorded_manifest(run: Run, *, running=False):
         raise ValueError("Unsupported or unrelated replay manifest")
     for name, digest in manifest["artifacts"].items():
         read_checked(run.path / name, digest)
+    if report.get("cleanup") or "cleanup" in manifest:
+        cleanup = manifest.get("cleanup")
+        if (
+            not cleanup
+            or cleanup != report.get("cleanup_record")
+            or cleanup["approval"]["digest"] != report.get("cleanup")
+            or report.get("execution_type") != "maintenance"
+        ):
+            raise ValueError("Invalid cleanup record")
     if "harness" in manifest and "verification.toml" in manifest["artifacts"]:
         spec = parse(
             read_checked(
@@ -149,9 +160,19 @@ def recorded_manifest(run: Run, *, running=False):
 
 def integrity_record(spec, m, result):
     a = m["artifacts"]
+    before = m["baseline"]
+    if cleanup := m.get("cleanup"):
+        from ..maintenance.delivery import digest, projected
+
+        if (
+            digest(before["pytest"]) != cleanup["before"]
+            or digest(result["pytest"]) != cleanup["after"]
+        ):
+            raise ValueError("Cleanup manifest mismatch")
+        before = projected(before, result, cleanup["proof"])
     return harness.integrity.decision(
         spec.test_integrity,
-        m["baseline"],
+        before,
         result,
         run_id=m["run_id"],
         base_commit=m["base_commit"],

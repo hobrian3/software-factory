@@ -67,6 +67,14 @@ def prepare(run: Run, *, standalone: bool):
     if standalone and len(patch) > 256_000:
         raise workspace.ContextTooLarge("Diff exceeds 256 KB")
     summary = {}
+    if cleanup := m.get("cleanup"):
+        summary["cleanup"] = dict(
+            operation=cleanup["operation"],
+            retired=len(cleanup["proof"]["removed"]),
+            withdrawn=sum(bool(r["withdrawn"]) for r in cleanup["proof"]["removed"]),
+            duplicate=sum(bool(r["retained"]) for r in cleanup["proof"]["removed"]),
+            challenge="Verify the exact structural improvement, surviving obligations and behavior. Require human review before integration.",
+        )
     if evidence := m["original"].get("test_integrity"):
         result = r["attempts"][-1]
         summary["test_integrity"] = {

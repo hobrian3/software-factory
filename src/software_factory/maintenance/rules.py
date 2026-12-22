@@ -17,6 +17,11 @@ from ..workspace import git
 CONFIG = ".factory/maintenance.toml"
 VERSION = 1
 ACTIONS = {
+    "TEST_COPY": "Compare inputs, side effects and assertions before proposing retirement.",
+    "DUPLICATE_PROSE": "Keep one authoritative paragraph after checking links.",
+    "PRIVATE_SYMBOL": "Investigate dynamic callers and exports before removal.",
+    "COMPAT_NOTE": "Investigate version support. No automatic migration.",
+    "PACKAGE_REVIEW": "Investigate unused dependency with a clean install. Migration unsupported.",
     "DOC_LINK": "Correct the local reference or restore the target.",
     "DOC_DEFAULT": "Refresh the authoritative default row.",
     "DOC_OPTION": "Remove the obsolete option or restore the interface.",
@@ -55,6 +60,7 @@ class Interface(Model):
 
 
 class Policy(Model):
+    suggestions: bool = False
     version: int = Field(ge=1, le=1)
     interfaces: list[Interface] = Field(default_factory=list, max_length=32)
     exclude: list[Text] = Field(default_factory=list, max_length=32)
@@ -246,15 +252,33 @@ def analyze(files, gaps, config):
             path=path,
             line=line,
             symbol=symbol[:180],
-            severity="advisory" if rule == "PY_BRANCH" else "warning",
+            severity="advisory" if not rule.startswith("DOC_") else "warning",
             action=ACTIONS[rule],
             **values,
         )
 
+    if config.suggestions:
+        from collections import Counter
+
+        words = Counter(
+            w for text in files.values() if text for w in re.findall(r"\w+", text)
+        )
     for path, text in files.items():
         if text is None:
             continue
         if path.endswith(".md"):
+            if config.suggestions:
+                for part, count in Counter(
+                    b.strip() for b in text.split("\n\n")
+                ).items():
+                    if count > 1 and len(part) > 20 and part[0].isalpha():
+                        finding(
+                            "DUPLICATE_PROSE",
+                            path,
+                            text[: text.index(part)].count("\n") + 1,
+                            hashlib.sha256(part.encode()).hexdigest(),
+                            after=count,
+                        )
             anchors[path] = {
                 re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
                 for h in re.findall(r"^#+ (.+)$", text, re.M)
@@ -266,6 +290,40 @@ def analyze(files, gaps, config):
             gaps.add("python_parse")
             continue
         trees[path] = {n.name: n for n in tree.body if hasattr(n, "name")}
+        if config.suggestions:
+            seen = {}
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef) and not node.decorator_list:
+                    if node.name.startswith("test_") and not node.args.args:
+                        shape = ast.dump(ast.Module(node.body, []))
+                        if shape in seen:
+                            finding(
+                                "TEST_COPY",
+                                path,
+                                node.lineno,
+                                node.name,
+                                retained=seen[shape],
+                                after=hashlib.sha256(shape.encode()).hexdigest(),
+                            )
+                        seen.setdefault(shape, node.name)
+                    elif (
+                        node.name.startswith("_")
+                        and not node.name.startswith("__")
+                        and words[node.name] == 1
+                    ):
+                        finding("PRIVATE_SYMBOL", path, node.lineno, node.name)
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if words[alias.asname or alias.name] == 1:
+                            finding("PACKAGE_REVIEW", path, node.lineno, alias.name)
+            for i, line in enumerate(text.splitlines(), 1):
+                if re.match(r"\s*#.*(?:workaround|compatibility shim)", line, re.I):
+                    finding(
+                        "COMPAT_NOTE",
+                        path,
+                        i,
+                        hashlib.sha256(line.encode()).hexdigest(),
+                    )
         for owner in [tree, *[c for c in tree.body if isinstance(c, ast.ClassDef)]]:
             for node in owner.body:
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
