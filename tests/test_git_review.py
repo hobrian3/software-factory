@@ -124,7 +124,12 @@ def test_invalid_modes(repo, review, factory):
         ("--review-fixtures", repo),
         ("--demo", "--review-agent", "copilot", "--review-fixtures", repo),
     ]:
-        factory("review", "--working-tree", *args, code=2)
+        expected = (
+            "cannot select a live reviewer"
+            if "--review-agent" in args
+            else "requires both --demo"
+        )
+        assert expected in factory("review", "--working-tree", *args, code=2)
     git(repo, "tag", "duplicate")
     git(repo, "branch", "duplicate")
     assert (
@@ -154,7 +159,7 @@ def test_hidden_and_normalized_edits(repo, review):
     assert "normalization" in review("--working-tree", code=2)["error"]
 
 
-def test_provider_inputs_are_identical(repo, factory, tmp_path, monkeypatch):
+def test_provider_inputs_are_identical(repo, factory, monkeypatch):
     monkeypatch.chdir(repo)
     (repo / "change").write_text("manual")
     calls = []

@@ -66,22 +66,55 @@ def test_private_history(bench, tmp_path):
     db.close()
 
 
-def test_self_image_matches_builder():
+def test_self_image_matches_builder(self_image):
+    import subprocess
     import tomllib
 
     root = Path(__file__).parents[1]
-    image = (
-        "software-factory-self:"
-        + tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    # Exercise the tag derivation without network or a Docker build.
+    output = subprocess.check_output(
+        [
+            "sh",
+            "-c",
+            """
+        release=$1
+        uv() { touch "$4/software_factory-$release-py3-none-any.whl"; }
+        docker() { echo "$@"; }
+        FACTORY_SELF_BASE=cached
+        . ./scripts/build-self-image.sh
+        """,
+            "scripts/build-self-image.sh",
+            self_image.split(":")[1],
+        ],
+        cwd=root,
+        text=True,
     )
-    for filename in [
-        "scripts/build-self-image.sh",
-        "benchmarks/execution.py",
-        ".factory/config.toml",
-        "examples/self/metrics-check.toml",
-        "examples/self/discovery-check.toml",
-    ]:
-        assert image in (root / filename).read_text()
+    assert output.split()[3] == self_image
+    config = tomllib.loads((root / ".factory/config.toml").read_text())
+    assert {job["image"] for job in config["harness"]["commands"]} == {self_image}
+    for name in ("metrics", "discovery"):
+        profile = root / f"benchmarks/self/{name}-check.toml"
+        assert tomllib.loads(profile.read_text())["image"] == self_image
+
+
+@pytest.mark.parametrize(
+    ("scenario", "directories"),
+    [("A", {"0", "1", "linked"}), ("C", {"0"}), ("H", {"0"})],
+)
+def test_selective_setup(bench, tmp_path, scenario, directories):
+    bench.setup(tmp_path, bench.ROOT, None, None, scenario)
+    assert {p.name for p in tmp_path.iterdir()} == directories
+    if scenario == "H":
+
+        def submit(*args):
+            reviews = args[args.index("--review-fixtures") + 1]
+            assert json.loads((reviews / "1.json").read_text())["verdict"] == "passed"
+            return "queued control"
+
+        assert (
+            bench.queue(scenario, tmp_path, bench.ROOT, tmp_path, submit)[0][0]
+            == "control"
+        )
 
 
 @pytest.mark.parametrize(

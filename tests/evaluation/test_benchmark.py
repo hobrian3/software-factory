@@ -56,7 +56,14 @@ def test_budget_without_execution(factory, tmp_path):
     ],
 )
 def test_budget_guards(factory, args):
-    factory("eval", "compare", *args, code=2)
+    expected = (
+        "--max-calls of at least"
+        if "--live" in args and "--demo" not in args
+        else "distinct configurations"
+        if "--configs" in args
+        else "Live and scripted settings"
+    )
+    assert expected in factory("eval", "compare", *args, code=2)
 
 
 def test_credential_preflight(factory, monkeypatch, tmp_path):

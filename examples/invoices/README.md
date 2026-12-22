@@ -8,7 +8,7 @@ On Linux with uv, Python 3.12, Git, Docker and Factory installed, run from the *
 
 ```sh
 docker pull python:3.12-slim
-sh examples/python/build-image.sh
+sh scripts/build-python-image.sh
 sh examples/invoices/build-image.sh
 lab="$(mktemp -d)"
 export FACTORY_HOME="$lab/history"

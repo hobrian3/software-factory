@@ -1,7 +1,9 @@
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from software_factory.cli import app
@@ -45,6 +47,17 @@ def factory():
     def invoke(*args, code=0):
         result = CliRunner().invoke(app, list(map(str, args)))
         assert result.exit_code == code, (result.output, result.exception)
+        # Typer highlights individual flag fragments on GitHub Actions.
+        if code == 2 and "\x1b[" in result.output:
+            return Text.from_ansi(result.output).plain
         return result.output
 
     return invoke
+
+
+@pytest.fixture
+def self_image():
+    project = tomllib.loads((EXAMPLE.parents[1] / "pyproject.toml").read_text())[
+        "project"
+    ]
+    return "software-factory-self:" + project["version"]

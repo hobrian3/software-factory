@@ -49,13 +49,20 @@ Confirm the file exists at the target revision as well as checking history.
 
 ## Cover every pull request
 
-Factory's [candidate workflow](../.github/workflows/maintenance.yml) uses
-the trusted base checkout on a hosted runner and fetches the public PR ref as
-Git objects. It never checks out the candidate or supplies provider credentials.
-It requires anonymous fetch access. For a different repository,
+Factory's [hosted workflow](../.github/workflows/maintenance.yml) uses
+`pull_request` with read-only access. It checks out the pinned base for the
+checker and policy, then fetches the public PR ref anonymously as Git objects.
+It verifies both SHAs without checking out candidate code or using provider
+credentials. Review workflow edits separately because the PR can change the
+workflow itself. Fork runs may need approval. Resolve merge conflicts before
+expecting a run.
+
+For a different repository,
 install the [read-only CI example](../.github/maintenance.example.yml) in
 `.github/workflows` on an ephemeral runner with the audited CLI at the indicated
-absolute path. Protect the workflow through repository rules and run it from a
+absolute path. This separate self-hosted example uses `pull_request_target`
+and requires an Actions policy allowing that event. Keep it on a trusted
+workflow revision. Protect the workflow through repository rules and run it from a
 trusted base. Include every PR regardless of author or label. Require an up-to-date
 head and rerun after a base advance. Check the recorded target and head, fetch full
 history if the merge base is unavailable. Manual assessment leaves watcher counters
@@ -189,7 +196,7 @@ rechecks stable major tags ending in `.0.0` during preparation. The command
 records a private assessment without changing the watcher checkpoint or Git.
 
 ```sh
-factory maintenance release v0.16.0 --repo . --revision HEAD --json
+factory maintenance release v0.16.1 --repo . --revision HEAD --json
 ```
 
 For an optional independent review, put the following in a private mode 600
@@ -208,7 +215,7 @@ timeout = 90
 ```
 
 Only after authorizing a potentially billable call, run
-`factory maintenance release v0.16.0 --revision HEAD --review-policy "$private/review.toml" --json`.
+`factory maintenance release v0.16.1 --revision HEAD --review-policy "$private/review.toml" --json`.
 For scheduled review add `scheduled` to the triggers and set the top-level
 `maintenance_review` in the private watcher policy to that absolute file path.
 Keep both options absent to disable calls. Codex and Copilot use the existing

@@ -13,7 +13,7 @@ GUIDES = [
     for pattern in (
         "*.md",
         "docs/**/*.md",
-        "benchmarks/*.md",
+        "benchmarks/**/*.md",
         "scripts/offline/*.md",
         "examples/**/*.md",
         ".agents/skills/*/SKILL.md",
@@ -132,7 +132,7 @@ def test_install_choices_and_offline_transfer():
         "## Offline installation"
     )[0]
     steps = [
-        "sh examples/python/build-image.sh",
+        "sh scripts/build-python-image.sh",
         "sh examples/invoices/build-image.sh",
         "docker image save",
         "sha256sum check-images.tar >",

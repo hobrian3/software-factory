@@ -20,7 +20,7 @@ def submit(factory, repo, example, *args):
 
 
 @pytest.fixture
-def run_id(factory, repo, example, monkeypatch):
+def verifier_stubs(monkeypatch):
     monkeypatch.setattr(runner, "image_id", lambda _: "sha256:" + "a" * 64)
     monkeypatch.setattr(
         verification,
@@ -33,6 +33,10 @@ def run_id(factory, repo, example, monkeypatch):
         lambda *_: dict(status="passed", exit_code=0, checks={"passed": 1}, output=""),
     )
     monkeypatch.setattr(bundle, "available", lambda _: False)
+
+
+@pytest.fixture
+def run_id(factory, repo, example, verifier_stubs):
     return submit(factory, repo, example)
 
 
@@ -73,7 +77,9 @@ def test_inspection(factory, archive, repo, run_id, tmp_path):
     assert meta["mode"] == "portable" and "repo" not in meta
     assert not archive.stat().st_mode & 0o222
     assert str(tmp_path).encode() not in before
-    factory("bundle", "create", run_id, "--output", archive, code=2)
+    assert "File exists" in factory(
+        "bundle", "create", run_id, "--output", archive, code=2
+    )
     assert "checksum mismatch" in factory(
         "bundle", "verify", archive, "--sha256", "0" * 64, code=2
     )
@@ -281,7 +287,8 @@ def test_bundle_rejects_broker_drift(factory, archive, monkeypatch):
     assert "Environment mismatch" in factory("replay", "--bundle", archive, code=2)
 
 
-def test_mode_text_in_patch(factory, repo, example, tmp_path, run_id):
+@pytest.mark.usefixtures("verifier_stubs")
+def test_mode_text_in_patch(factory, repo, example, tmp_path):
     fixtures = tmp_path / "fixtures"
     fixtures.mkdir()
     proposal = json.loads((example / "fixtures/1.json").read_text())

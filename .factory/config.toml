@@ -8,21 +8,21 @@ capabilities = ["commands"]
 
 [[harness.commands]]
 name = "pytest"
-image = "software-factory-self:0.16.0"
+image = "software-factory-self:0.16.1"
 command = ["tini", "--", "python", "-m", "pytest", "-p", "no:cacheprovider", "-o", "tmp_path_retention_policy=failed", "-q", "-m", "not docker"]
 timeout_seconds = 180
 
 [[harness.commands]]
 name = "ruff-check"
-image = "software-factory-self:0.16.0"
+image = "software-factory-self:0.16.1"
 command = ["ruff", "check", "."]
 
 [[harness.commands]]
 name = "ruff-format"
-image = "software-factory-self:0.16.0"
+image = "software-factory-self:0.16.1"
 command = ["ruff", "format", "--check", "."]
 
 [[harness.commands]]
 name = "isolated-worker-import"
-image = "software-factory-self:0.16.0"
+image = "software-factory-self:0.16.1"
 command = ["python", "-I", "-B", "-c", "from software_factory.execution.worker import child; from software_factory.execution.drafts import draft"]

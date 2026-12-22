@@ -50,10 +50,14 @@ def test_issue_scope(factory, issues, tmp_path, repo, monkeypatch, example):
     onboard, mode = issues
     home = tmp_path / "state"
     assert "push permission" in factory(*onboard, "--approve-drafts", DEST, code=2)
-    factory(*onboard, "--approve-issues", DEST, "--approve-drafts", DEST, code=2)
-    factory(*onboard, "--approve-issues", "wrong", code=2)
+    assert "approvals separately" in factory(
+        *onboard, "--approve-issues", DEST, "--approve-drafts", DEST, code=2
+    )
+    assert "Confirm the proposed" in factory(
+        *onboard, "--approve-issues", "wrong", code=2
+    )
     mode.write_text("disabled")
-    factory(*onboard, "--approve-issues", DEST, code=2)
+    assert "Issues enabled" in factory(*onboard, "--approve-issues", DEST, code=2)
     mode.write_text("reader")
     assert "issue_write_unverified" in factory(*onboard, "--approve-issues", DEST)
     assert github.read(repo, issue_home=home)
@@ -113,22 +117,25 @@ def test_issue_reservation(factory, issues, tmp_path, repo, example, monkeypatch
     factory(*cmd, "reproduce", key)
     submit = (*cmd, "issue", key, "--submit", "--authorized")
     monkeypatch.setenv("FACTORY_OFFLINE", "1")
-    factory(*submit, code=2)
+    assert "explicit export authorization" in factory(*submit, code=2)
     monkeypatch.delenv("FACTORY_OFFLINE")
-    for value in ("changed", "disabled"):
+    for value, expected in (
+        ("changed", "identity changed"),
+        ("disabled", "Issues enabled"),
+    ):
         control.write_text(value)
-        factory(*submit, code=2)
+        assert expected in factory(*submit, code=2)
     control.write_text(mode)
     git(repo, "remote", "set-url", "origin", "git@github.com:other/target.git")
-    factory(*submit, code=2)
+    assert "Remote changed" in factory(*submit, code=2)
     git(repo, "remote", "set-url", "origin", "git@github.com:demo/target.git")
     posts = tmp_path / "posts"
     assert not posts.exists()
     if mode == "revoked":
         factory(*onboard, "--disable-issues")
-        factory(*submit, code=2)
+        assert "approved GitHub checkout" in factory(*submit, code=2)
         factory(*onboard, "--approve-issues", DEST)
-        factory(*submit, code=2)
+        assert "approved GitHub checkout" in factory(*submit, code=2)
         assert not posts.exists()
         return
     children = [

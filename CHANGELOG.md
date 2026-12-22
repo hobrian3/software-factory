@@ -2,6 +2,10 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.16.1 — Focused benchmarks and regression checks
+
+- Prepare only the selected benchmark workloads, separate contributor exercises from examples and check failure reasons in the regression suite. [Release notes](.github/releases/v0.16.1.md)
+
 ## v0.16.0 — Continuous repository maintenance
 
 - Run host CI checks before image builds. Reuse successful image lookups within one verification resolution.

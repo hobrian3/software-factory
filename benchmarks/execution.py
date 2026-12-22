@@ -9,6 +9,7 @@ import os
 import platform
 import pstats
 import random
+import re
 import sqlite3
 import statistics
 import subprocess
@@ -16,6 +17,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -102,7 +104,7 @@ def install(root, version, ref, house):
     )
 
 
-def machine():
+def machine(tags):
     info = {
         line.split(":")[0]: int(line.split()[1])
         for line in Path("/proc/meminfo").read_text().splitlines()
@@ -115,7 +117,7 @@ def machine():
         docker=tool("docker", "version", "--format", "{{.Server.Version}}"),
         images={
             tag: tool("docker", "image", "inspect", "--format", "{{.Id}}", tag)
-            for tag in ("python:3.12-slim", "software-factory-self:0.16.0")
+            for tag in tags
         },
     )
     return info
@@ -521,13 +523,50 @@ def report(db, folder, session, compare=None):
     print("\n".join(lines))
 
 
+def compare_sessions(db, home, sessions, parser):
+    ids = (
+        sessions
+        or [
+            v[0]
+            for v in db.execute("SELECT id FROM sessions ORDER BY started DESC LIMIT 2")
+        ][::-1]
+    )
+    if not 1 <= len(ids) <= 2 or any(len(s) != 32 or not s.isalnum() for s in ids):
+        parser.error("Provide one or two session IDs")
+    report(db, home / ("-".join(ids)), ids[-1], ids[0] if len(ids) == 2 else None)
+
+
+def selected_scenarios(args, parser):
+    scenarios = args.scenarios
+    if scenarios is None:
+        scenarios = "ABCDEFGHI" if args.full else "ABCD"
+    if args.profile and "A" not in scenarios:
+        parser.error("--profile requires A")
+    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", args.baseline):
+        parser.error("Specify a trusted release tag such as v0.16.0")
+    if not scenarios or any(s not in MATRIX for s in scenarios):
+        parser.error("Choose A through I")
+    return scenarios
+
+
 def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--quick", action="store_true")
     modes.add_argument("--full", action="store_true")
     modes.add_argument("--compare", nargs="*", metavar="SESSION")
-    parser.add_argument("--scenarios", default="ABCDEFGHI")
+    parser.add_argument(
+        "--scenarios", help="Default ABCD for quick, A through I for full"
+    )
+    parser.add_argument(
+        "--baseline", default="v0.16.0", help="Trusted local stable tag for A and I"
+    )
+    parser.add_argument(
+        "--profile", action="store_true", help="Include CPU profiles with A"
+    )
+    parser.add_argument(
+        "--probes", action="store_true", help="Also time selected correctness controls"
+    )
     parser.add_argument("--wheelhouse", type=Path)
     parser.add_argument("--self-ref", default="HEAD")
     args = parser.parse_args()
@@ -547,21 +586,8 @@ def main():
     home.mkdir(parents=True, exist_ok=True)
     db = history(home / "history.sqlite3")
     if args.compare is not None:
-        ids = (
-            args.compare
-            or [
-                v[0]
-                for v in db.execute(
-                    "SELECT id FROM sessions ORDER BY started DESC LIMIT 2"
-                )
-            ][::-1]
-        )
-        if not 1 <= len(ids) <= 2 or any(len(s) != 32 or not s.isalnum() for s in ids):
-            parser.error("Provide one or two session IDs")
-        report(db, home / ("-".join(ids)), ids[-1], ids[0] if len(ids) == 2 else None)
-        return
-    if not args.scenarios or any(s not in MATRIX for s in args.scenarios):
-        parser.error("Choose A through I")
+        return compare_sessions(db, home, args.compare, parser)
+    scenarios = selected_scenarios(args, parser)
     session = uuid.uuid4().hex
     print("Session", session, flush=True)
     folder = home / session
@@ -590,11 +616,30 @@ def main():
             GIT_AUTHOR_DATE="2020-01-01T00:00:00Z",
             GIT_COMMITTER_DATE="2020-01-01T00:00:00Z",
         )
-        host = machine()
-        baseline, old, _ = install(root, "0.9.2", "v0.9.2", house)
-        candidate, new, source = install(root, "0.16.0", None, house)
-        revision = git(ROOT, "rev-parse", args.self_ref + "^{commit}")
-        setup(root, source, ROOT, revision)
+        version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"][
+            "version"
+        ]
+        tags = ["python:3.12-slim"]
+        revision = None
+        if "I" in scenarios:
+            tags.append(f"software-factory-self:{version}")
+            revision = git(
+                ROOT,
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                args.self_ref + "^{commit}",
+            )
+        host = machine(tags)
+        baseline = old = None
+        if any("stable" in MATRIX[case] for case in scenarios):
+            if args.baseline == "v" + version:
+                parser.error("Select a distinct stable baseline")
+            baseline, old, _ = install(
+                root, args.baseline[1:], "refs/tags/" + args.baseline, house
+            )
+        candidate, new, source = install(root, version, None, house)
+        setup(root, source, ROOT, revision, scenarios)
         cap = min(4, host["cpu"], host["MemAvailable"] // (1024 * 1024))
         if not cap:
             raise RuntimeError("Insufficient available memory for the benchmark")
@@ -603,7 +648,7 @@ def main():
             "- Scripted delivery, warm images. No live cost data. Probe timings are separate from delivery rates.",
         ]
         signature = hashlib.sha256()
-        for name in ("benchmarks", "examples/events", "examples/self", "tests"):
+        for name in ("benchmarks", "examples/events", "tests"):
             for path in sorted((source / name).rglob("*")):
                 if path.is_file():
                     signature.update(path.read_bytes())
@@ -612,25 +657,25 @@ def main():
             workload=signature.hexdigest(),
             self_ref=revision,
             machine={k: v for k, v in host.items() if k != "MemAvailable"},
-            baseline=baseline["wheel_sha256"],
+            baseline=baseline["wheel_sha256"] if baseline else None,
         )
         plan = {}
-        for case in dict.fromkeys(args.scenarios):
+        for case in dict.fromkeys(scenarios):
             for mode in MATRIX[case]:
                 if (int(MODES[mode][1]) if MODES[mode] else 1) <= cap:
                     plan[case, mode] = (10 if case == "A" else 5) if args.full else 1
                 else:
                     limitations.append(f"- Insufficient capacity for {case} {mode}")
-        if "A" in args.scenarios:
+        if args.profile:
             plan["profile", "stable"] = plan["profile", "default"] = 1
-        if cap >= 4:
+        if args.probes and cap >= 4:
             for case, probe in [
                 ("C", "barrier"),
                 ("D", "scheduler"),
                 ("G", "recovery"),
                 ("H", "publication"),
             ]:
-                if case in args.scenarios:
+                if case in scenarios:
                     plan[probe, "probe"] = 5 if args.full else 1
         meta = dict(
             schema=SCHEMA,

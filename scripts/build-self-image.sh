@@ -9,7 +9,7 @@ if [ -n "${FACTORY_SELF_BASE:-}" ]; then
     docker image inspect "$FACTORY_SELF_BASE" >/dev/null
     printf 'FROM %s\nRUN rm -rf /deps/software_factory-*.dist-info\n' "$FACTORY_SELF_BASE" > "$context/Dockerfile"
 else
-    sh examples/python/build-image.sh
+    sh scripts/build-python-image.sh
     cat > "$context/Dockerfile" <<'DOCKER'
 FROM software-factory-python:local
 RUN apt-get update && apt-get install -y --no-install-recommends git tini && rm -rf /var/lib/apt/lists/*
@@ -23,4 +23,8 @@ RUN python -m zipfile -e /tmp/*.whl /tmp/package && mv /tmp/package/*.dist-info 
 RUN python -c 'import pathlib, site; (pathlib.Path(site.getsitepackages()[0]) / "factory.pth").write_text("/app/src\n/deps\n")'
 ENV FACTORY_UPDATE_CHECK=0
 DOCKER
-docker build --pull=false -t software-factory-self:0.16.0 "$context"
+# Tag the image with the version of the only wheel built above.
+set -- "$context"/software_factory-*.whl
+[ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
+version=${1##*/software_factory-}
+docker build --pull=false -t "software-factory-self:${version%%-*}" "$context"

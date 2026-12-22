@@ -184,7 +184,7 @@ class Remote:
         )
     ],
 )
-def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss, agents):
+def test_issue_cycle(factory, repo, tmp_path, monkeypatch, loss, agents):
     extra = {}
     paths = ["processor.py"]
     if loss in ("guide", "unapproved"):
@@ -1078,18 +1078,20 @@ def test_grant_scope_and_competing_watcher(factory, repo, tmp_path, monkeypatch)
     )
     with lock.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        factory(*args, repo, code=2)
+        assert "watcher lock" in factory(*args, repo, code=2)
     unsafe = linked / "grant.toml"
     shutil.copy(policy, unsafe)
-    factory("issues", "run", "--policy", unsafe, "--dry-run", "--repo", repo, code=2)
+    assert "outside all linked checkouts" in factory(
+        "issues", "run", "--policy", unsafe, "--dry-run", "--repo", repo, code=2
+    )
     git(repo, "remote", "set-url", "origin", "https://github.com/sample/another")
-    factory(*args, repo, code=2)
+    assert "Remote changed" in factory(*args, repo, code=2)
     git(repo, "remote", "set-url", "origin", "https://github.com/sample/project")
     monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "another"))
-    factory(*args, repo, code=2)
+    assert "Renew checkout" in factory(*args, repo, code=2)
     monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "state"))
     policy.unlink()
-    factory(*args, repo, code=2)
+    assert "Issue policy revoked" in factory(*args, repo, code=2)
 
 
 def test_running_claim_survives_busy_coordinator(tmp_path):
@@ -1463,7 +1465,9 @@ def test_planning_hold_survives_restart(factory, repo, tmp_path, monkeypatch, fa
     assert row["phase"] in ("held", "needs_clarification") and row["reason"]
     assert row["run"] is None and not remote.pulls and "PRIVATE" not in row["reason"]
     if failure == "changed":
-        factory("issues", "retry", "1", "--repo", repo, "--policy", policy, code=2)
+        assert "inspected pre-execution hold" in factory(
+            "issues", "retry", "1", "--repo", repo, "--policy", policy, code=2
+        )
 
 
 def test_legacy_role_migration(tmp_path):

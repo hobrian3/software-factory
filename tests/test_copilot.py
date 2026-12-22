@@ -149,9 +149,11 @@ def test_reject_ambient_credentials(request_data, monkeypatch, tmp_path):
 def test_provider_validation(factory, repo, example, monkeypatch):
     args = ["run", "--repo", repo, "--task", example / "task.toml", "--queue-only"]
     monkeypatch.setenv("FACTORY_AGENT", "copilot")
-    factory(*args, "--review-agent", "codex", code=2)
-    factory(*args, "--review", "enforced", "--review-agent", "missing", code=2)
-    factory(
+    assert "Select --review" in factory(*args, "--review-agent", "codex", code=2)
+    assert "Choose --review-agent" in factory(
+        *args, "--review", "enforced", "--review-agent", "missing", code=2
+    )
+    assert "Scripted review requires" in factory(
         *args,
         "--demo",
         "--review",
@@ -162,7 +164,9 @@ def test_provider_validation(factory, repo, example, monkeypatch):
         example,
         code=2,
     )
-    factory("eval", "review", "--review-agent", "copilot", code=2)
+    assert "--review-agent requires --live" in factory(
+        "eval", "review", "--review-agent", "copilot", code=2
+    )
     key = factory(*args, "--review", "advisory", "--review-agent", "codex").split()[1]
     r = json.loads(factory("inspect", key))
     assert (r["agent"], r["review_agent"]) == ("copilot", "codex")
