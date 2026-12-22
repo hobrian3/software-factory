@@ -137,6 +137,14 @@ def policy(root, external, capability):
             )
         ).encode()
     spec = parse(raw)
+    if (
+        isinstance(spec, Harness)
+        and spec.test_integrity
+        and (not external or spec.test_integrity.mode == "enforce")
+    ):
+        raise ValueError(
+            "Standalone test integrity requires an external report profile. Enforcement needs a functional delivery baseline."
+        )
     if capability:
         if external:
             raise ValueError("Capability selection applies only to development checks")

@@ -55,6 +55,30 @@ Commit approved project settings for local verification. Pull or build trusted i
 
 For Software Factory itself, run `sh scripts/build-self-image.sh` from the reviewed checkout. The committed profile runs Ruff and the non-Docker suite with Git, package metadata and Tini to reap subprocesses within the PID limit. Run Docker integration tests separately as described in [development checks](../AGENTS.md#development-checks).
 
+### Pytest integrity
+
+For functional tasks, keep independent data or browser acceptance in an external version 1 profile. Add `commands` to its capabilities and select one required command by name. If it already exists, add only the last table.
+
+```toml
+[[harness.commands]]
+name = "unit"
+image = "software-factory-python:local"
+command = ["python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
+required = true
+
+[harness.test_integrity]
+mode = "report"
+check = "unit"
+```
+
+Use this exact single-process command, optionally followed by simple relative test paths. No service, Python environment overrides or distributed workers. Omission preserves existing behavior. Preview issue choices with `factory issues run --repo . --policy "$policy" --dry-run`. Start with publication disabled.
+
+- `mode = "report"` records changes without adding a rejection. Standalone external report profiles show current execution only.
+- `mode = "enforce"` requires a pinned functional baseline. A previously passing identity must still pass. Renames, changed parameters, skips, expected failures and deselections cannot replace a pass. New skips and suspicious assertions are advisory. No generated test is required.
+- Read `factory inspect RUN_ID`. Compare baseline and attempt `pytest` counts and phases, `test_integrity` decisions and affected counts, independent checks, and reviews separately. Absent evidence gives no per-test assurance. The project can influence its own runner. Hashed node IDs distinguish parameter labels, not changes behind an unchanged label.
+
+The reporter supports 1,000 selected and deselected cases combined and 512,000 report bytes. Unverified means evidence was incomplete or incomparable. Inspect collection, limits, image and dependencies before resuming. Keep the original private artifacts for offline replay. For an intentional migration, pause intake, reconcile outstanding runs under the old policy and approve a new baseline. Roll back by omitting the table for new work. Never waive a held attempt.
+
 ### Readiness
 
 Run `factory doctor --repo .` after committing reviewed settings, or include `--verification PATH` for an external profile. Doctor and verification check the engine's [reported limits](#workstation-checks) before resolving images. Docker can otherwise discard a requested limit when the kernel lacks its controller.
@@ -847,3 +871,64 @@ and can recover a confirmed remote success. Investigate ambiguous writes,
 interrupted provider dispatch and failed deliveries manually. Never repeat an
 uncertain write. Use a new approved request for a new attempt after terminal
 failure. Retain the private state and Git mirror for replay.
+
+## Portable verification
+
+From any editor, use a trusted configured Git checkout and preloaded images.
+
+```sh
+factory verify --repo . --json
+echo "$?"
+```
+
+A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and named checks. No coding provider is needed. This says nothing about the editor or author. Managed delivery separately pins a commit, reconstructs the patch and applies operator acceptance and review. The six canonical instructions live under `.agents/skills`. Use the CLI directly if your client does not discover them. Skill installation does not prove client discovery. No native Cursor integration or Piccolo runtime is qualified here.
+
+### Local issue review with Pi
+
+| Issue role | Adapters |
+| --- | --- |
+| planner | codex, copilot |
+| implementer | codex, copilot |
+| reviewer | codex, copilot, pi |
+
+Repairs reuse the implementation binding. Pi is optional and restricted to local review of GitHub issue deliveries. Keep publication and merge disabled. No Pi-reviewed run can be promoted later. Other roles still send data under their existing policies.
+
+Use an operator-controlled Node installation on PATH (tested with Node 24.22.1) and a trusted loopback OpenAI-compatible server at `http://127.0.0.1:PORT/v1/chat/completions` that accepts an inert local key. Protect the port from other users. The following optional one-time setup assumes an absolute private FACTORY_HOME outside every checkout and an approved npm source. Use an unused directory, and set the port to your own endpoint.
+
+```sh
+umask 077
+mkdir -p "$FACTORY_HOME/pi"
+npm install --prefix "$FACTORY_HOME/pi" --ignore-scripts --save-exact @earendil-works/pi-coding-agent@1.10.0
+printf 'port = 8080\n' > "$FACTORY_HOME/pi/plain.toml"
+```
+
+Replace the agents table in your external policy with this example. Replace the exact model ID with one approved locally. For an issue override set the same complete reviewer binding in the appropriate issue_agents table.
+
+```toml
+[agents]
+planner = { agent = "codex" }
+implementer = { agent = "codex" }
+reviewer = { agent = "pi", profile = "plain", model = "physical-test" }
+```
+
+Preview with `factory issues run --repo . --policy "$policy" --dry-run`. Preview checks local prerequisites without contacting a model. A missing or invalid private runtime blocks selection. Pi runs with fresh private state, tools and resource discovery disabled. The server must return one streaming choice, the requested model ID on each data chunk, a stop reason and a final [DONE] marker. Factory checks the endpoint identity against Pi's report. Neither can attest the physical weights. Zero or unreported usage and cost remain unknown. Do not automatically retry an interrupted review.
+
+```sh
+factory inspect "$RUN_ID"
+FACTORY_OFFLINE=1 factory replay "$RUN_ID"
+```
+
+Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. Pause intake and reconcile outstanding grants before restoring the previous reviewer for new work.
+
+### Public command index
+
+Each group name is also a command. The index excludes hidden and framework options.
+
+```text
+. update run draft status findings note-finding link-finding metrics inspect review replay resume worker onboard diff verify verify-image prepare doctor
+skills install list uninstall sync
+improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
+issues sync list draft watch run setup retry reconcile
+eval list run compare review
+bundle create inspect verify
+```

@@ -14,7 +14,7 @@ def test_path(name):
     )
 
 
-def flags(source):
+def flags(source, *, integrity=False):
     try:
         tree = ast.parse(source)
     except (SyntaxError, RecursionError, ValueError):
@@ -28,7 +28,23 @@ def flags(source):
     ]
     if not tests:
         warnings.add("no_tests_found")
+    seen = set()
     for test in tests:
+        if integrity:
+            assertions = [n.test for n in ast.walk(test) if isinstance(n, ast.Assert)]
+            if assertions and all(
+                isinstance(x, ast.Compare)
+                and isinstance(x.left, ast.Call)
+                and isinstance(x.left.func, ast.Name)
+                and x.left.func.id == "len"
+                for x in assertions
+            ):
+                warnings.add("length_only_check_payload_and_order")
+            for expr in assertions:
+                key = ast.dump(expr)
+                if key in seen:
+                    warnings.add("repeated_assertion")
+                seen.add(key)
         meaningful = False
         for node in ast.walk(test):
             if isinstance(node, ast.Assert):
@@ -45,6 +61,8 @@ def flags(source):
                 )
             if isinstance(node, ast.Call):
                 name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if integrity and name in ("sleep", "wait"):
+                    warnings.add("check_wait")
                 if name.startswith("assert") or name == "raises":
                     meaningful = True
                 if name in {

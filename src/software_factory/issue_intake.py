@@ -484,7 +484,7 @@ def run(
     repo: Path = Path("."),
     dry_run: bool = False,
 ):
-    """Run one approved cycle. Use --dry-run to preview role agents and requested models without claims or provider calls."""
+    """Run one approved cycle. Use --dry-run to preview agents, models, test integrity and publication limits without claims or provider calls."""
     from .issue_delivery import Hold, cycle
 
     try:

@@ -16,7 +16,7 @@ from ..models import Task
 from .review_policy import validate_review
 
 
-def candidate(run, folder):
+def verified(run):
     r = run.report
     m = replay.recorded_manifest(run)
     n = len(r["attempts"])
@@ -70,6 +70,24 @@ def candidate(run, folder):
         )
     ):
         raise ValueError("Review does not approve this candidate")
+    if r.get("review_profile") and (
+        review.get("profile") != r["review_profile"]
+        or review.get("observed_model") != r["review_model"]
+        or any(review.get(k) != v for k, v in r["review_runtime"].items())
+    ):
+        raise ValueError("Review runtime mismatch")
+    return m, review
+
+
+def candidate(run, folder):
+    r = run.report
+    if (
+        r.get("review_profile")
+        or r.get("review_agent") == "pi"
+        or any(v.get("provider") == "pi" for v in r.get("reviews", []))
+    ):
+        raise ValueError("Local Pi reviews cannot authorize publication")
+    m, review = verified(run)
     (folder / "change.patch").write_bytes(
         replay.read_checked(run.path / "change.patch", r["patch_sha256"])
     )
@@ -287,7 +305,16 @@ def _draft(run, *, send=False, preview=None):
             raise ValueError("Publication identity changed")
         if state["status"] != "submitted":
             write(path, state)
-            submit(path, plan, changes, state)
+            if r["attempts"][-1].get("test_integrity"):
+                submit(
+                    path,
+                    plan,
+                    changes,
+                    state,
+                    authorize=lambda: verified(run),
+                )
+            else:
+                submit(path, plan, changes, state)
         return state
 
 
