@@ -262,3 +262,77 @@ def test_unrelated_inherited_link(repo):
     assert [(i["rule"], i["change"]) for i in result["findings"]] == [
         ("DOC_LINK", "pre_existing")
     ]
+
+
+def test_first_mapping_needs_trusted_base(repo, factory):
+    before = git(repo, "rev-parse", "HEAD").decode().strip()
+    configure(repo)
+    check = [
+        "maintenance",
+        "check",
+        "--repo",
+        repo,
+        "--head",
+        "HEAD",
+        "--json",
+        "--base",
+    ]
+    held = json.loads(factory(*check, before, code=2))
+    assert held["status"] == "unverified"
+    assert held["reason"] == ["missing_history_policy_or_analysis"]
+    assert json.loads(factory(*check, "HEAD"))["status"] == "reported"
+
+
+def test_retry_only_after_limit(repo, factory):
+    from contextlib import closing
+
+    from software_factory import observations
+
+    p = grant()
+    p.checkout = observations.repository_id(repo)
+    ids = set()
+    with closing(schedule.connect(observations.home())) as db:
+
+        def tick():
+            return schedule.tick(
+                db,
+                p,
+                lambda _: ("head", ids.copy()),
+                lambda _: {"status": "unverified"},
+            )
+
+        def retry():
+            result = json.loads(
+                factory("maintenance", "status", "--repo", repo, "--retry", "--json")
+            )
+            assert result["pending"] == 20 and result["last_scan"] is None
+            return result["reason"]
+
+        assert tick() == "below_threshold"
+        ids.update(map(str, range(20)))
+        for _ in range(3):
+            assert tick() == "scan_failed"
+            assert retry() == ["scan_failed"]
+        assert tick() == "retry_limit"
+        assert retry() == ["retry_requested"]
+        assert tick() == "scan_failed"
+
+
+def test_new_nesting_is_separate_from_inherited_debt(repo):
+    configure(repo)
+    path = repo / "branch.py"
+    inherited = "def inherited(x):\n" + "    if x: return x\n" * 11
+    path.write_text(inherited + "def changed(x): return x\n")
+    base = commit(repo)
+    nested = "".join("    " * i + "if x and x > 0:\n" for i in range(1, 6))
+    path.write_text(
+        inherited + "def changed(x):\n" + nested + "    " * 6 + "return x\n"
+    )
+    result = inspect_revision(repo, commit(repo), base)
+    assert result["status"] == "reported"
+    findings = {row["symbol"]: row for row in result["findings"]}
+    assert findings["inherited"]["change"] == "pre_existing"
+    change = findings["changed"]
+    assert change["change"] == "introduced" and change["severity"] == "advisory"
+    assert change["before"] == dict(complexity=1, nesting=0, branches=0)
+    assert change["after"] == dict(complexity=11, nesting=5, branches=5)

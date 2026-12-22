@@ -981,6 +981,11 @@ factory maintenance assess --repo . --revision "$HEAD_SHA" --json
 factory maintenance status --repo . --json
 ```
 
+Land the reviewed `.factory/maintenance.toml` on the target branch **before**
+enabling the PR check. The checker reads policy from `--base`. If only the
+head has a mapping, it exits 2 with `missing_history_policy_or_analysis`.
+Confirm the file exists at the target revision as well as checking history.
+
 Install the [read-only CI example](../.github/maintenance.example.yml) in
 `.github/workflows` on an ephemeral runner with the audited CLI at the indicated
 absolute path. Protect the workflow through repository rules and run it from a
@@ -988,6 +993,11 @@ trusted base. Include every PR regardless of author or label. Require an up-to-d
 head and rerun after a base advance. Check the recorded target and head, fetch full
 history if the merge base is unavailable. Manual assessment leaves watcher counters
 untouched. Keep results in private state, never attach raw reports to public PRs.
+
+For the maintenance watcher, grant the GitHub identity **Pull requests: Read**
+on the selected repository in addition to the [inbox permissions](#github-issue-inbox).
+The watcher reads merged PR history across labels and authors. This requires
+no write access. A watcher without a policy only syncs the issue inbox.
 
 For managed GitHub delivery, add the digest below as a quoted top-level
 `maintenance_sha256` in the private issue policy. Include each approved source
@@ -1027,8 +1037,14 @@ Manual scans never satisfy the automatic checkpoint.
 If status shows incomplete_history, check read permissions, pagination and
 target identity. The limit is ten pages of 100 merged PRs. The approved pinned commit
 is fetched by enabled delivery before assessment. For a read-only watcher,
-the checkout must already contain it. A failed scan
-keeps its pending IDs. After three interrupted or failed attempts, fix the cause
-and run `factory maintenance status --repo . --retry` to allow another attempt.
+the checkout must already contain it. Failed scans keep their pending IDs.
+
+Check `factory maintenance status --repo . --json`. After three failed or
+interrupted attempts, wait for the next eligible poll to report `retry_limit`.
+Fix the cause and run `factory maintenance status --repo . --retry` only in
+that state. It resets the attempt counter and reports `retry_requested`.
+Earlier states such as `scan_failed` and `scanning` are unchanged by `--retry`.
+The watcher retries on its next eligible cycle. The command itself runs no scan.
+
 To roll back, stop the watcher, reconcile pending deliveries under the original
 grant, remove the digest for new work and disable the CI example. Preserve state.
