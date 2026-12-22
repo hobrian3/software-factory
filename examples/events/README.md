@@ -33,9 +33,26 @@ which invalid inputs were tried.
 - Append `--max-retries 0` to stop after the first failure and exit 1.
 - Replace `--demo` with `--agent codex` for a live run after authentication. Generation may vary.
 
-The [held-out regression](acceptance/holdout.py) verifies that `A` and `a` both survive duplicate delivery. It stays outside the six visible checks. Run `uv run --offline pytest -q tests/evaluation/test_review.py::test_authorized_real_repair` from the Factory checkout to exercise the [production authorization pathway](../../tests/evaluation/test_review.py) with scripted providers and Docker. The test records a focused failing check, binds it to the P1 finding with explicit authorization, verifies the repaired candidate, repeats review and replays the retained check. See [repair authorization](../../docs/reference.md#authorize-a-review-repair).
+### Contributor check for authorized repair
+
+The [held-out regression](../../tests/evaluation/fixtures/event_holdout.py) verifies that `A` and `a` both survive duplicate delivery. It stays outside the six visible checks. Run `uv run --offline pytest -q tests/evaluation/test_review.py::test_authorized_real_repair` from the Factory checkout to exercise the [production authorization pathway](../../tests/evaluation/test_review.py) with scripted providers and Docker. The test records a focused failing check, binds it to the P1 finding with explicit authorization, verifies the repaired candidate, repeats review and replays the retained check. See [repair authorization](../../docs/reference.md#authorize-a-review-repair).
+
+### Optional live exercise
 
 For an authorized live exercise, use a [fresh private state directory with `--out PATH`](../../docs/reference.md#run-commands) and replace `--demo` with `--agent codex --review enforced --max-retries 1`. Inspect the final digest and review history. A repair triggers fresh verification and review. If the first candidate passes, `factory review RUN_ID --json` requests another paid review. `factory replay RUN_ID` reruns the recorded checks and any retained independent regression checks for that attempt. It calls no model.
+
+## Try a data profile
+
+To compare JSON results without a host-side pytest suite, run the same
+task with the [two external cases](cases.json) and an optional Ruff check.
+Cache the [Python check image](../../docs/getting-started.md#1-install-and-prepare-the-check-image)
+first. This profile covers fewer cases than the six-check walkthrough.
+
+```sh
+factory run --demo --repo examples/events/.demo --task examples/events/task.toml --verification examples/events/data.toml
+```
+
+Expect a pass on the second attempt. Inspect the data and lint results separately.
 
 ## Adding a file
 

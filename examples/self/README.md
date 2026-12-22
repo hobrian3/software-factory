@@ -1,10 +1,17 @@
 # Parallel self-development
 
-Keep three things separate. Use a stable installed Factory to verify changes to the harness, a disposable committed target for proposals, and operator-controlled tasks and checks outside that target. Only a separately installed, frozen build with the new options can exercise parallel scheduling and drafts. Use the stable CLI as an independent control. Never run the target's CLI or import its modules on the host.
+Use a trusted, installed Factory to schedule three independent changes.
+Keep proposals and acceptance controls outside the disposable target.
+Never run the target CLI or import target modules on the host.
 
 ## Local exercise
 
-From the trusted source root, use the installed v0.10.0 CLI on PATH. This example targets the original reviewed checkpoint. Keep that commit locally available or choose a reviewed equivalent. The example changes only the disposable clone's origin metadata. It makes no GitHub requests.
+Start from the trusted Factory source root with the matching v0.15.1 CLI on
+PATH, Git, Docker and Python 3.12. The historical commit below is the **target**.
+If your clone lacks that commit, obtain the reviewed history before proceeding.
+The local remote URL is for draft previews only.
+
+Preload `software-factory-self:0.15.1` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. External acceptance and enforced review both gate these runs.
 
 ```sh
 export FACTORY_OFFLINE=1 FACTORY_UPDATE_CHECK=0
@@ -30,11 +37,9 @@ factory status --json
 factory findings --repo "$LAB/target"
 ```
 
-Preload `software-factory-self:0.15.0` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. Only external acceptance decides delivery.
-
 Each task changes one module. Discovery recognizes suffix tests, events record the originating run ID and metrics rejects negative samples. The acceptance checks run outside the target and examine JSON from Docker. Fixture proposals and passing review responses are scripted controls. Human or live independent review remains necessary for real changes. To exercise serialization, queue discovery twice. To exercise ordering, append `--after RUN_ID` for each prerequisite to another queued submission. No preceding patch is integrated.
 
-For each run from the status output, set RUN_ID and use:
+Expect three passing runs. Set `RUN_ID` to each ID in turn and run these commands from `$LAB`. Draft previews do not publish.
 
 ```sh
 factory inspect "$RUN_ID"
@@ -46,7 +51,7 @@ To onboard another repository, check its origin, committed revision, guidance, d
 
 ## Improvement demonstrations
 
-Run the following isolated controls from a trusted v0.15.0 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
+Run the following isolated controls from a trusted v0.15.1 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
 
 ```sh
 env -u UV_OFFLINE .venv/bin/pytest -q tests/test_dependencies.py::test_nexus_preparation_history

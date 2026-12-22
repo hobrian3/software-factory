@@ -13,6 +13,7 @@ from software_factory.execution import runner
 from software_factory.models import Verification
 from software_factory.workspace import git, snapshot
 
+EVENT_HOLDOUT = Path(__file__).parent / "fixtures/event_holdout.py"
 REAL_REVIEW = CodexReviewer.review
 PASS = dict(
     schema_version=1, verdict="passed", summary="No material defect", findings=[]
@@ -353,7 +354,7 @@ def test_fresh_read_only_codex_context(factory, fast, monkeypatch, repo, tmp_pat
 @pytest.mark.docker
 @pytest.mark.usefixtures("legacy_handoff")
 def test_real_verification_and_review_repair(
-    factory, inputs, repo, tmp_path, monkeypatch, example
+    factory, inputs, repo, tmp_path, monkeypatch
 ):
     _, folder = inputs
     save(folder, 1, finding())
@@ -386,7 +387,6 @@ def test_real_verification_and_review_repair(
     # Establish the defect independently of both the scripted finding and original suite.
     state = tmp_path / "state" / key
     spec = Verification.load(state / "verification.toml")
-    holdout = example / "acceptance/holdout.py"
     for review, expected in [(first, "failed"), (second, "passed")]:
         patch = state / "attempts" / f"{review['attempt']:03d}" / "change.patch"
         assert hashlib.sha256(patch.read_bytes()).hexdigest() == review["patch_sha256"]
@@ -394,7 +394,7 @@ def test_real_verification_and_review_repair(
         snapshot(repo, root, r["base_commit"])
         git(root, "apply", "--index", str(patch))
         result = verification.verify(
-            root, spec, holdout, r["image_id"], spec.timeout_seconds
+            root, spec, EVENT_HOLDOUT, r["image_id"], spec.timeout_seconds
         )
         assert result["checks"] == {expected: 1}
     for agent in (ScriptedReviewer, CodexReviewer):
@@ -596,7 +596,7 @@ def test_operator_linked_evidence(factory, inputs, tmp_path, repo, example):
     def inspect():
         return json.loads(factory("inspect", key))
 
-    failed = verify((example / "acceptance/holdout.py").read_text(), 1)
+    failed = verify(EVENT_HOLDOUT.read_text(), 1)
     assert "repair eligible=True" in attach(failed)
     first = inspect()["review_assessments"][0]
     assert first["blocked"] and first["reason"] == "confirmed_defect"
@@ -612,7 +612,7 @@ def test_operator_linked_evidence(factory, inputs, tmp_path, repo, example):
     assert len(inspect()["agent_calls"]) == 1
     with (target / "processor.py").open("a") as f:
         f.write("\n# different candidate\n")
-    stale = verify((example / "acceptance/holdout.py").read_text(), 1)
+    stale = verify(EVENT_HOLDOUT.read_text(), 1)
     assert "different candidate" in attach(stale, 2)
     factory("resume", key, code=3)
     final = inspect()
@@ -714,9 +714,7 @@ def proof(factory, inputs, tmp_path, example, number=1, case="case", test=None):
         .read_text()
         .replace("acceptance/test_events.py", case + ".py")
     )
-    (tmp_path / (case + ".py")).write_text(
-        test or (example / "acceptance/holdout.py").read_text()
-    )
+    (tmp_path / (case + ".py")).write_text(test or EVENT_HOLDOUT.read_text())
     result = json.loads(
         factory("verify", "--repo", target, "--verification", profile, "--json", code=1)
     )
@@ -872,7 +870,7 @@ def test_later_repair_retains_earlier_requirements(
         example,
         2,
         "spaces",
-        (example / "acceptance/holdout.py").read_text().replace('"a"', '" A"'),
+        EVENT_HOLDOUT.read_text().replace('"a"', '" A"'),
     )
     next_issue = finding()
     next_issue["findings"][0].update(
@@ -965,7 +963,7 @@ def test_exact_finding_authorization(factory, inputs, tmp_path, example):
             f'if event["id"] not in {dropped!r} and event["id"] not in seen:',
         )
         save(args[-1], number, data)
-    test = (example / "acceptance/holdout.py").read_text()
+    test = EVENT_HOLDOUT.read_text()
     source = proof(
         factory, inputs, tmp_path, example, test=test.replace('"a"', '"vip"')
     )

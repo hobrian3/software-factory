@@ -29,6 +29,8 @@ Already have a project? [Check your workstation](reference.md#workstation-checks
 | Investigate recurring Factory failures | [Operational improvements](reference.md#evidence-driven-improvements) | Which failures recur and what evidence supports a proposed fix |
 | Maintain a repository | [Maintenance](maintenance.md) · [Approved cleanup](cleanup.md) | Which guides need updates and what must be proven before retiring a test |
 
+[Choose a working example](../examples/README.md) by the behavior you want to verify.
+
 ## Set up a verification environment
 
 - [Offline installation](reference.md#offline-installation) covers the CLI. [Offline verification](reference.md#offline-verification) covers the additional images and inputs needed to run checks.
