@@ -1,6 +1,6 @@
 # Operator reference
 
-[First change](getting-started.md) · [Troubleshooting](#troubleshooting) · [Architecture](architecture.md) · [Run commands](#run-commands) · [Evaluations](#evaluations) · [Upgrades](#upgrades-and-rollback)
+[Documentation](README.md) · [First change](getting-started.md) · [Troubleshooting](#troubleshooting) · [Architecture](architecture.md) · [Run commands](#run-commands) · [Evaluations](#evaluations) · [Upgrades](#upgrades-and-rollback)
 
 [Issue delivery](github-delivery.md) · [Maintenance](maintenance.md) · [Approved cleanup](cleanup.md) · [Command index](#public-command-index)
 
@@ -430,7 +430,7 @@ before extracting. Stop on any mismatch.
 
 For an existing installation, follow [upgrades and rollback](#upgrades-and-rollback). The offline CLI archive excludes Docker and project images. Follow [offline verification](#offline-verification) for those.
 
-The historical examples below document the original installers and their limitations.
+For a new installation use the matching assets above. The following v0.6 examples preserve the original installer procedures for historical environments.
 
 ### Published v0.6.0 installer
 

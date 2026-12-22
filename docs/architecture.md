@@ -1,6 +1,6 @@
 # Architecture
 
-The operator defines the task and acceptance checks. The agent can propose edits only to allowed files. The factory reconstructs and tests the patch before handing it back for human review.
+The operator defines the task and acceptance checks. The agent can propose edits only to allowed files. Factory reconstructs and tests the patch. The default handoff is local. GitHub publication and protected merging have separate authorization gates.
 
 [Quickstart](../examples/events/README.md) · [Operator reference](reference.md)
 
@@ -8,19 +8,61 @@ The operator defines the task and acceptance checks. The agent can propose edits
 
 ```mermaid
 flowchart TD
-    Base["Run acceptance tests on the pinned commit"] -->|Tests fail| Agent["Agent proposes edits"]
-    Base -->|Tests already pass| Stop["Stop before generation"]
-    Agent --> Build["Rebuild the patch in a fresh checkout"]
-    Build --> Check{"Acceptance and required checks pass?"}
-    Check -->|Initial failure, retries remain| Agent
-    Check -->|Review repair regression| Block["Block for investigation"]
+    Base["Check pinned base"] -->|Reproduced| Agent["Agent proposes edits"]
+    Base -->|Already passes| Stop["Stop"]
+    Agent --> Build["Rebuild in isolation"]
+    Build --> Check{"Checks pass?"}
+    Check -->|Retry allowed| Agent
+    Check -->|Repair regresses| Block["Block for investigation"]
     Check -->|Yes| Review["Apply the review policy"]
-    Review -->|Authorized, reproduced P1 within budget| Agent
+    Review -->|Approved P1 repair| Agent
     Review -->|Other blockers| Block
-    Review -->|Policy satisfied| Save["Save the verified patch and report"]
+    Review -->|Policy satisfied| Save["Save patch and report"]
 ```
 
 In the [events demo](../examples/events/README.md), a test for valid events alone can pass before the fix. A test for invalid events alone could reward an implementation that rejects everything. Test both cases and confirm the original commit fails for the intended reason.
+
+### After verification
+
+For [issue delivery](github-delivery.md), an agent proposes a plan within an
+approved task class. The operator controls acceptance and permissions.
+Disjoint scopes can run concurrently. A failed check can stop work before
+review. Each passing issue candidate needs fresh enforced review before
+publication. Optional [pytest integrity](reference.md#pytest-integrity)
+compares test identities before review. Missing required evidence stops delivery.
+
+```mermaid
+flowchart TD
+    E["Verified head"] --> P{"May publish?"}
+    P -->|No| L["Local result"]
+    P -->|Yes| R["Open linked PR"]
+    R --> C{"CI and reviews"}
+    C -->|Pending| W["Wait"]
+    C -->|Failed or stale| H["Leave open"]
+    C -->|Satisfied| M{"May merge?"}
+    M -->|No| H
+    M -->|Yes| I["Merge head"]
+```
+
+A changed base needs fresh evidence. The watcher can take later work from
+the updated branch. Two optional feedback paths keep analysis separate
+from permission to act.
+
+```mermaid
+flowchart TD
+    PR["Check each PR"] --> F["Repository findings"]
+    N["Assess after 20 merges and cooldown"] --> F
+    F -->|Operator approval| T["Local cleanup and review"]
+```
+
+```mermaid
+flowchart TD
+    O["Operational observations"] --> D["Identify recurring Factory problems"]
+    D --> S["Propose improvement for approval"]
+```
+
+See [repository maintenance](#repository-maintenance) and
+[operational learning](#operational-learning) for the separate histories.
 
 ## Task contract
 

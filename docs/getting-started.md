@@ -35,6 +35,7 @@ from shipping import fee
 def test_threshold():
     assert fee(49) == 5
     assert fee(50) == 0
+    assert fee(51) == 0
 PY
 git add shipping.py test_shipping.py
 git commit -m "Shipping baseline"
@@ -152,12 +153,32 @@ image = "python:3.12-slim"
 cases = "cases.json"
 command = ["python", "-B", "-c", "import json, sys; from shipping import fee; print(fee(json.load(sys.stdin)))"]
 TOML
-printf '%s\n' '[{"input":49,"expected":5},{"input":50,"expected":0}]' > "$lab/checks/cases.json"
+printf '%s\n' '[{"input":49,"expected":5},{"input":50,"expected":0},{"input":51,"expected":0}]' > "$lab/checks/cases.json"
 factory doctor --repo . --verification "$lab/checks/verification.toml"
 factory verify --repo . --verification "$lab/checks/verification.toml"
 ```
 
 Expect `independent passed`. Keep the checks, repository and state available for replay. Command-only profiles provide development feedback. External legacy pytest profiles execute trusted acceptance Python on the host, so review those files first.
+
+### What the three examples establish
+
+The business rule is free shipping from 50 inclusive, with a fee of 5 below
+that threshold. The independent JSON cases check the corrected function even
+if someone changes the project test. The table records the sample run with
+the corrected function. `SHIP-1` is a teaching label, not an automatically
+generated requirement record.
+
+| Requirement ID | Business requirement | Business risk | Acceptance criteria | Test scenario | Test category | Expected outcome | Actual test or verification reference | Coverage status | Remaining gaps |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SHIP-1 | Charge below 50 | Lost fee | Below threshold | 49 | Negative eligibility | Fee 5 | `test_threshold` and data case 1 | Passed | Fractional totals |
+| SHIP-1 | Free from 50 | Overcharge | At threshold | 50 | Boundary, regression | Fee 0 | `test_threshold` and data case 2 | Passed after correction | Currency rounding |
+| SHIP-1 | Keep shipping free | Overcharge | Above threshold | 51 | Happy path | Fee 0 | `test_threshold` and data case 3 | Passed | Very large totals |
+
+The deliberate `>` error fails the project assertion at 50. Assertions after
+that failure do not run in that test. Invalid input such as a missing total
+has no approved outcome here. Agree on a rule before adding that scenario.
+For a machine-readable link between cases and patches, use the
+[mapped example](../examples/spans/README.md#read-the-evidence).
 
 ## Everyday workflows
 

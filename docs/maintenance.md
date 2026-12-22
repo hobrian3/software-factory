@@ -61,7 +61,8 @@ untouched. Keep results in private state, never attach raw reports to public PRs
 
 For the maintenance watcher, grant the GitHub identity **Pull requests: Read**
 on the selected repository in addition to the [inbox permissions](github-delivery.md#github-issue-inbox).
-The watcher reads merged PR history across labels and authors. This requires
+The watcher reads merged PR history across labels and authors.
+Issue access alone cannot establish the merge count. This requires
 no write access. A watcher without a policy only syncs the issue inbox.
 
 For managed GitHub delivery, add the digest below as a quoted top-level
@@ -101,6 +102,20 @@ Read `status`, `reason` and `findings` together. An unverified check cannot
 establish that the change is clean. A full assessment lists existing problems.
 A PR check distinguishes introduced, worsened, pre-existing and resolved
 findings. Inspect the measured values before proposing a refactor.
+
+### Decide whether a guide needs work
+
+For a managed change, identify the mapped guide before planning and check
+the cumulative diff against the approved paths. Ask the existing reviewer
+to compare behavior with the guide, including a case that omits a changed
+option. A mapping cannot authorize an extra file. Request the exact missing
+path from the operator. External PR checks only report findings.
+
+Record a [documentation decision](../AGENTS.md#documentation-maintenance)
+with a reason. Factory emits `unaffected` for `no_mapped_change`. Use
+`no_update_required` in a review only after confirming there is no other
+reader impact. Even `updated` checks only supported facts. Inspect prose,
+examples and approved exceptions separately.
 
 Status shows up to 20 recent findings across the last three reports.
 The [cleanup list](cleanup.md) shows the latest 100 observations and 100
