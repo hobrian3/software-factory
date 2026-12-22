@@ -146,10 +146,18 @@ def test_preview_and_opt_in(factory, remote, tmp_path):
     (remote.repo / "processor.py").write_text("LOCAL_CHANGE")
     preview = json.loads(factory("draft", key, "--target", TARGET, "--base", "main"))
     assert not preview["authorized"] and preview["files"] == 1
-    factory("draft", key, "--submit", code=2)
-    factory(*remote.args, *OPTIONS, "--demo", code=2)
-    factory(*remote.args, "--draft-pr", "other/project", "--pr-base", "main", code=2)
-    factory(*remote.args, "--review", "advisory", *OPTIONS, code=2)
+    assert "authorized delivery and online mode" in factory(
+        "draft", key, "--submit", code=2
+    )
+    assert "live delivery with --review enforced" in factory(
+        *remote.args, *OPTIONS, "--demo", code=2
+    )
+    assert "match the repository remote" in factory(
+        *remote.args, "--draft-pr", "other/project", "--pr-base", "main", code=2
+    )
+    assert "live delivery with --review enforced" in factory(
+        *remote.args, "--review", "advisory", *OPTIONS, code=2
+    )
     assert not remote.calls and not before
     for _ in range(2):
         key = factory(*remote.args, *OPTIONS).split()[1]
@@ -171,7 +179,7 @@ def test_reconcile_without_retrying_writes(factory, remote, failure):
     if failure == "pulls":
         saved = remote.prs
         remote.prs = {}
-        factory("draft", key, "--submit", code=2)
+        assert "Uncertain PR creation" in factory("draft", key, "--submit", code=2)
         remote.prs = saved
     assert json.loads(factory("draft", key, "--submit"))["number"] == 1
     assert (
@@ -194,7 +202,7 @@ def test_draft_integrity(factory, remote, monkeypatch, tmp_path, item):
     )
     artifact.chmod(0o600)
     artifact.write_text("{}")
-    factory("draft", key, "--submit", code=2)
+    assert "artifact integrity mismatch" in factory("draft", key, "--submit", code=2)
     assert not remote.calls
 
 
@@ -221,7 +229,7 @@ def test_conflicting_branch_and_uncertain_commit(factory, remote, monkeypatch):
         return remote(endpoint, payload)
 
     monkeypatch.setattr(drafts.github, "api", interrupted)
-    factory("draft", key, "--submit", code=2)
+    assert "connection lost" in factory("draft", key, "--submit", code=2)
     monkeypatch.setattr(drafts.github, "api", remote)
     assert "Uncertain" in factory("draft", key, "--submit", code=2)
     assert not remote.refs and not remote.prs
@@ -255,7 +263,9 @@ def test_reconciliation_keeps_rejected_identity_uncertain(
     monkeypatch.setattr(drafts.github, "api", unexpected)
     key = factory(*remote.args, *OPTIONS).split()[1]
     assert json.loads(factory("draft", key))["publication"]["status"] == "pr_uncertain"
-    factory("draft", key, "--submit", code=2)
+    assert "Unexpected pull request identity" in factory(
+        "draft", key, "--submit", code=2
+    )
     assert json.loads(factory("draft", key))["publication"]["status"] == "pr_uncertain"
     assert sum(url.endswith("/pulls") for url, _ in remote.calls) == 1
 
@@ -302,7 +312,9 @@ def test_operator_approval(factory, remote, tmp_path, monkeypatch, url, host):
     assert json.loads(factory(*command))["github"]["approval"] == "disabled"
     assert not calls
     assert json.loads(factory(*command, "--github"))["github"]["base"] == "trunk"
-    factory(*command, "--approve-drafts", "wrong", code=2)
+    assert "Confirm the proposed" in factory(
+        *command, "--approve-drafts", "wrong", code=2
+    )
     approved = factory(*command, "--approve-drafts", host + "/" + TARGET)
     assert "PRIVATE_USER" not in approved and "approved" in approved
     assert all(x == host for x in calls)
@@ -316,16 +328,18 @@ def test_operator_approval(factory, remote, tmp_path, monkeypatch, url, host):
     assert "draft_pr" not in json.loads(factory("inspect", declined))
     monkeypatch.setattr(drafts.updates, "offline", lambda: False)
     info["id"] = 78
-    factory("draft", key, "--submit", code=2)
+    assert "permissions or default branch changed" in factory(
+        "draft", key, "--submit", code=2
+    )
     assert not remote.refs
     assert "renew_required" in factory(*command, "--github")
     info["id"] = 77
     git(repo, "remote", "set-url", "origin", "https://github.com/other/repo.git")
     assert "renew_required" in factory(*command)
-    factory("draft", key, "--submit", code=2)
+    assert "Remote changed" in factory("draft", key, "--submit", code=2)
     git(repo, "remote", "set-url", "origin", url)
     factory(*command, "--disable-drafts")
-    factory("draft", key, "--submit", code=2)
+    assert "GitHub approval changed" in factory("draft", key, "--submit", code=2)
     assert not remote.refs and not record.exists()
 
 
@@ -357,7 +371,7 @@ def test_doctor_github_and_redaction(factory, remote, tmp_path, monkeypatch):
     assert (
         data["authentication"] == "authenticated" and "push permission" in data["issue"]
     )
-    factory(
+    assert "push permission" in factory(
         "onboard",
         "--repo",
         remote.repo,
@@ -370,7 +384,9 @@ def test_doctor_github_and_redaction(factory, remote, tmp_path, monkeypatch):
 
 
 @pytest.mark.docker
-def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
+def test_factory_improvement_scripted_endpoint(
+    self_image, factory, tmp_path, monkeypatch
+):
     """Real Docker. Stand-ins at provider and API boundaries, including a lost reply."""
     from pathlib import Path
 
@@ -460,12 +476,10 @@ def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
     external = tmp_path / "external"
     external.mkdir()
     for name in ("discovery.toml", "discovery_check.py", "discovery-check.toml"):
-        shutil.copy(source / "examples/self" / name, external)
+        shutil.copy(source / "benchmarks/self" / name, external)
     profile = external / "discovery-check.toml"
     profile.write_text(
-        profile.read_text().replace(
-            "software-factory-self:0.16.0", "software-factory-python:local"
-        )
+        profile.read_text().replace(self_image, "software-factory-python:local")
     )
     factory(*cmd, "propose", key)
     factory(
@@ -488,21 +502,23 @@ def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
         "codex",
         "--publish-draft",
     )
-    factory(*args, code=2)
+    assert "approved GitHub checkout" in factory(*args, code=2)
     send = (*cmd, "issue", key, "--submit", "--authorized")
-    factory(*send, code=2)
+    assert "approved GitHub checkout" in factory(*send, code=2)
     config.write_text(config.read_text() + "drafts=true\nissues=true\n")
     trusted = config.read_text()
     config.write_text(trusted.replace(str(repo), str(tmp_path / "another")))
-    factory(*send, code=2)
+    assert "Approved checkout changed" in factory(*send, code=2)
     config.write_text(trusted)
     request["approved_at"] = "changed"
-    factory(*send, code=2)
+    assert "approved GitHub checkout" in factory(*send, code=2)
     request["approved_at"] = "synthetic"
     assert not issues
-    factory(*cmd, "issue", key, "--submit", code=2)
+    assert "explicit export authorization" in factory(
+        *cmd, "issue", key, "--submit", code=2
+    )
     factory(*send)
-    factory(*send, code=2)
+    assert "Issue already reserved" in factory(*send, code=2)
     assert len(issues) == 1 and str(repo) not in str(issues)
     remote.fail = "pulls"
     run = json.loads(factory(*args))["run_id"]

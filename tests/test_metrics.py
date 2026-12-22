@@ -54,7 +54,7 @@ def test_mode_separation(factory, repo, example, monkeypatch):
     monkeypatch.delenv("FACTORY_AGENT", raising=False)
     args = ["run", "--repo", repo, "--task", example / "task.toml", "--queue-only"]
     assert "Configure" in factory(*args, code=2)
-    factory(*args, "--agent", "codex", "--demo", code=2)
+    assert "either --demo" in factory(*args, "--agent", "codex", "--demo", code=2)
     monkeypatch.setenv("FACTORY_AGENT", "codex")
     first = factory(*args).split()[1]
     second = factory(*args, "--demo").split()[1]

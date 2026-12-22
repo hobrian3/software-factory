@@ -63,7 +63,9 @@ def test_upgrade_and_retrieval(factory, repo, tmp_path):
     assert factory("findings", *args) == raw
     assert json.loads(factory("findings", *args, "--out", tmp_path / "other")) == []
     assert json.loads(factory("findings", "--repo", repo.parent / "another")) == []
-    factory("findings", *args, "--out", repo / "state", code=2)
+    assert "private state outside" in factory(
+        "findings", *args, "--out", repo / "state", code=2
+    )
     assert not (repo / "state").exists()
     link = [
         "link-finding",
@@ -75,8 +77,8 @@ def test_upgrade_and_retrieval(factory, repo, tmp_path):
         "run",
         "--confirm",
     ]
-    factory(*link, key, code=2)
-    factory(*link, passed, code=2)
+    assert "later passing check" in factory(*link, key, code=2)
+    assert "original check and verification profile" in factory(*link, passed, code=2)
     with closing(sqlite3.connect(state / "tasks.sqlite3")) as db, db:
         assert not db.execute("SELECT * FROM finding_links_v1").fetchall()
         db.execute(
@@ -111,13 +113,15 @@ def test_observation_and_home(factory, repo, tmp_path):
         == "persistent"
     )
     note = ["note-finding", "permission-denied", *args, "--evidence"]
-    factory(*note, "https://SECRET_MARKER.invalid", code=2)
+    assert "opaque evidence" in factory(*note, "https://SECRET_MARKER.invalid", code=2)
     event = factory(*note, "a" * 64).strip()
     assert factory(*note, "a" * 64).strip() == event
     (observation,) = json.loads(factory("findings", *args))
     assert observation["origin"] == "external" and observation["run_id"] is None
     assert json.loads(factory("status", "--json")) == []
-    factory("bundle", "create", event, "--output", tmp_path / "bundle.tar", code=2)
+    assert "Unknown run ID" in factory(
+        "bundle", "create", event, "--output", tmp_path / "bundle.tar", code=2
+    )
     assert not (tmp_path / "bundle.tar").exists()
     assert b"SECRET_MARKER" not in (tmp_path / "state/tasks.sqlite3").read_bytes()
 
@@ -177,12 +181,16 @@ value="ok"
         "final-image",
         "--confirm",
     ]
-    factory(*args, unrelated["run_id"], code=2)
+    assert "original check and verification profile" in factory(
+        *args, unrelated["run_id"], code=2
+    )
     profile.write_text(policy)
-    factory(*args, run("blocked", 2)["run_id"], code=2)
+    assert "later passing check" in factory(*args, run("blocked", 2)["run_id"], code=2)
     with monkeypatch.context() as patch:
         patch.setattr(final_image, "verifier", lambda: "f" * 64)
-        factory(*args, run("other", 0)["run_id"], code=2)
+        assert "Incompatible verification evidence" in factory(
+            *args, run("other", 0)["run_id"], code=2
+        )
     good = run("good", 0)
     linked = json.loads(factory(*args, good["run_id"]))
     assert (
@@ -194,7 +202,9 @@ value="ok"
     assert linked["correction"]["check_id"] == good["run_id"]
     assert json.loads(factory("inspect", bad["run_id"])) == bad
     bundle = tmp_path / "image.tar"
-    factory("bundle", "create", bad["run_id"], "--output", bundle, code=2)
+    assert "Unknown run ID" in factory(
+        "bundle", "create", bad["run_id"], "--output", bundle, code=2
+    )
     assert not bundle.exists()
     database = tmp_path / "state/tasks.sqlite3"
     assert b"SECRET_MARKER" not in database.read_bytes()

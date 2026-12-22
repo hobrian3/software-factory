@@ -102,7 +102,7 @@ def events(tmp_path, key):
 
 @pytest.mark.parametrize("jobs", ["0", "-1", "3", "bad"])
 def test_invalid_jobs_before_dispatch(factory, queue, tmp_path, jobs):
-    factory("worker", "--jobs", jobs, code=2)
+    assert "--jobs" in factory("worker", "--jobs", jobs, code=2)
     assert all(events(tmp_path, k) == ["queued"] for k in queue)
 
 
@@ -284,7 +284,7 @@ def test_parallel_first_claim_with_repair_budget(factory, queue, tmp_path):
     assert all(r["status"] == "blocked" and r["execution_seconds"] > 0 for r in reports)
 
 
-def test_conflicting_scope_and_guidance(repo, tmp_path):
+def test_conflicting_scope_and_guidance(tmp_path):
     from software_factory.execution.worker import conflicts, scope
 
     with closing(connect(tmp_path)) as db:
@@ -351,7 +351,8 @@ def test_per_repository_fairness(factory, repo, example, tmp_path, fake_engine):
         ("--per-repo", "2"),
         ("--jobs", "5"),
     ]:
-        factory("worker", *flags, code=2)
+        expected = "--per-repo" if "--per-repo" in flags else "--jobs"
+        assert expected in factory("worker", *flags, code=2)
     with worker("--jobs", "4", "--per-repo", "2") as process:
         with proposal(tmp_path / "0") as first, proposal(tmp_path / "3"):
             assert all(events(tmp_path, keys[i]) == ["queued"] for i in (1, 2, 4))
@@ -376,8 +377,12 @@ def test_dependencies_persist(factory, queue, repo, example, tmp_path, jobs):
         "--fixtures",
         tmp_path / "missing",
     ]
-    factory(*args, "--after", queue[0], code=2)
-    factory(*args, "--queue-only", "--after", "unknown", code=2)
+    assert "--after requires --queue-only" in factory(
+        *args, "--after", queue[0], code=2
+    )
+    assert "Unknown run ID" in factory(
+        *args, "--queue-only", "--after", "unknown", code=2
+    )
     key = factory(
         *args, "--queue-only", "--after", queue[0], "--after", queue[1]
     ).split()[1]
@@ -495,7 +500,9 @@ def test_same_repository_pinned_independent_deliveries(
         )
         assert not preview["live"] and not preview["authorized"]
         branches.add(preview["branch"])
-        factory("draft", key, "--submit", code=2)
+        assert "authorized delivery and online mode" in factory(
+            "draft", key, "--submit", code=2
+        )
     assert len(branches) == 3
     assert not git(repo, "status", "--porcelain")
 
@@ -520,10 +527,10 @@ def test_four_slots_across_repositories(queue, factory, tmp_path, example, repo)
 
 
 @pytest.mark.docker
-def test_self_development_controls(factory, repo, example, tmp_path):
+def test_self_development_controls(self_image, factory, repo, example, tmp_path):
     import shutil
 
-    source = example.parent / "self"
+    source = example.parents[1] / "benchmarks/self"
     shutil.copytree(
         example.parents[1] / "src",
         repo / "src",
@@ -553,7 +560,7 @@ def test_self_development_controls(factory, repo, example, tmp_path):
         profile.write_text(
             (source / check)
             .read_text()
-            .replace("software-factory-self:0.16.0", "software-factory-python:local")
+            .replace(self_image, "software-factory-python:local")
         )
         tests = "test_events.py" if task == "events" else f"{task}_check.py"
         shutil.copy(source / tests, tmp_path / tests)

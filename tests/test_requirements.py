@@ -69,7 +69,12 @@ def report(factory):
 def test_invalid_association(factory, delivery, source, old, new):
     path = delivery[-1].parent / source
     path.write_text(path.read_text().replace(old, new))
-    factory(*delivery, code=2)
+    expected = {
+        "must_pass": "must_pass controls",
+        '"check_id": "parent-link",': "golden cases",
+        "allowed_paths = [": "Markdown spec in task context",
+    }.get(old, "Map each unique spec ID")
+    assert expected in factory(*delivery, code=2)
     assert not json.loads(factory("status", "--json"))
 
 

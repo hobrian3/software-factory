@@ -40,9 +40,11 @@ def git(path, *args):
     )
 
 
-def setup(root, source, repo, revision):
+def setup(root, source, repo, revision, scenarios):
     ex = source / "examples/events"
-    for n in range(4):
+    counts = dict(A=2, B=4, C=1, D=1, E=4, F=4, G=3, H=1, I=0)
+    count = max(counts[case] for case in scenarios)
+    for n in range(count):
         target = root / str(n)
         shutil.copytree(ex / "repo", target)
         for i in range(8):
@@ -66,14 +68,17 @@ def setup(root, source, repo, revision):
             "origin",
             "https://github.com/example/benchmark.git",
         )
-    git(root / "0", "worktree", "add", "--detach", str(root / "linked"), "HEAD")
+    if set(scenarios) & {"A", "D"}:
+        git(root / "0", "worktree", "add", "--detach", str(root / "linked"), "HEAD")
+    if "I" not in scenarios:
+        return
     git(root, "clone", "--no-local", "--no-checkout", str(repo), "self")
     git(root / "self", "checkout", "--detach", revision)
     subprocess.run(
         [
             sys.executable,
             "-I",
-            source / "examples/self/fixtures.py",
+            source / "benchmarks/self/fixtures.py",
             root / "self",
             root / "self-proposals",
         ],
@@ -165,17 +170,30 @@ def queue(case, root, source, work, cli):
         if case == "G":
             proposals = [[bad], [], [good]][i]
             expected = ["failed", "blocked", "passed"][i]
-        if case in ("H", "I"):
+        if case == "H":
+            reviews = folder / "reviews"
+            reviews.mkdir()
+            (reviews / "1.json").write_text(
+                json.dumps(
+                    dict(
+                        schema_version=1,
+                        verdict="passed",
+                        summary="Scripted review control",
+                        findings=[],
+                    )
+                )
+            )
+            opts = ["--review", "enforced", "--review-fixtures", reviews]
+        if case == "I":
             opts = [
                 "--review",
                 "enforced",
                 "--review-fixtures",
                 root / "self-proposals/reviews",
             ]
-        if case == "I":
             repo = root / "self"
             name = ["discovery", "events", "metrics"][i]
-            controls = source / "examples/self"
+            controls = source / "benchmarks/self"
             task = controls / ("task.toml" if name == "events" else name + ".toml")
             profile = controls / (
                 "verification.toml" if name == "events" else name + "-check.toml"

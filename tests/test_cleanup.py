@@ -155,10 +155,10 @@ def test_approved_sequence(pilot, repo, tmp_path, factory):
         for removed in item["proposal"]["proof"]["removed"]:
             approvals.extend(["--retire", removed["id"] + "=" + removed["sha256"]])
         if not n:
-            cmd("approve", key, code=2)
+            assert "Approve each exact retirement" in cmd("approve", key, code=2)
         cmd("approve", key, *approvals)
         run = cmd("queue", key)["run"]
-        cmd("queue", key, code=2)
+        assert "Already queued" in cmd("queue", key, code=2)
         factory("worker")
         report = json.loads(factory("inspect", run))
         assert report["status"] == "passed", report.get("error")
@@ -173,7 +173,7 @@ def test_approved_sequence(pilot, repo, tmp_path, factory):
             )
         assert not (tmp_path / "state" / run / "draft.json").exists()
         assert json.loads(factory("replay", run))["matches"]
-        cmd("resolve", key, code=2)
+        assert "Integrate the exact reviewed tree" in cmd("resolve", key, code=2)
         assert not git(repo, "status", "--porcelain")
         git(repo, "apply", "--index", str(tmp_path / "state" / run / "change.patch"))
         commit(repo)
@@ -542,7 +542,9 @@ def test_cleanup_conflict_sets(pilot, repo, tmp_path):
     (repo / "Other.md").write_text((repo / "Guide.md").read_text())
     (repo / "AGENTS.md").write_text((repo / "Guide.md").read_text())
     commit(repo)
-    propose(GUIDE.replace("Guide.md", "AGENTS.md"), code=2)
+    assert "Protect historical decisions" in propose(
+        GUIDE.replace("Guide.md", "AGENTS.md"), code=2
+    )
     runs = []
     for fragment in [
         GUIDE,

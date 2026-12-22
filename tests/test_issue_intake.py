@@ -103,11 +103,11 @@ def test_incomplete_poll_retains_inbox(factory, repo, monkeypatch):
     factory(*command)
     previous = factory("issues", "list", "--repo", repo)
     response.append({"id": 300})
-    factory(*command, code=2)
+    assert "Invalid issue response" in factory(*command, code=2)
     assert factory("issues", "list", "--repo", repo) == previous
     identity = 100
     response.clear()
-    factory(*command, code=2)
+    assert "identity or default branch changed" in factory(*command, code=2)
     assert factory("issues", "list", "--repo", repo) == previous
 
 
@@ -181,9 +181,9 @@ def test_task_preview_requires_private_exact_revision(
     assert len(result["inputs"]["acceptance.py"]) == 64
     response[0]["body"] = "Material edit"
     factory(*sync)
-    factory(*preview, code=2)
+    assert "exact issue revision" in factory(*preview, code=2)
     policy.chmod(0o644)
-    factory(*preview, code=2)
+    assert "private operator-owned" in factory(*preview, code=2)
     assert json.loads(factory("status", "--json")) == []
 
 
@@ -269,5 +269,5 @@ def test_approval_transport_failure_preserves_cache(factory, repo, monkeypatch):
     factory(*command)
     before = factory("issues", "list", "--repo", repo)
     row["title"] = "Updated"
-    factory(*command, code=2)
+    assert "Unavailable" in factory(*command, code=2)
     assert factory("issues", "list", "--repo", repo) == before

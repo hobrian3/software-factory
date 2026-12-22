@@ -127,7 +127,7 @@ def test_browser_repair(factory, tmp_path):
 
 
 @pytest.mark.docker
-def test_local_data(factory, repo, example, tmp_path):
+def test_local_data(factory, repo, example):
     args = ["verify", "--repo", repo, "--verification", example / "data.toml", "--json"]
     bad = json.loads(factory(*args, code=1))
     assert json.loads(factory("replay", bad["run_id"], code=1))["matches"]

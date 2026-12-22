@@ -54,7 +54,7 @@ def test_application_is_not_factory_defect(tmp_path, repo):
         assert "PRIVATE" not in json.dumps(value) and str(repo) not in json.dumps(value)
 
 
-def test_rank_and_state(factory, tmp_path, monkeypatch):
+def test_rank_and_state(factory, tmp_path):
     out = tmp_path / "state"
     cmd = ("improvements", "--json")
     for i in range(3):
@@ -67,7 +67,7 @@ def test_rank_and_state(factory, tmp_path, monkeypatch):
     assert item["repositories"] == item["occurrences"] == 3
     key = item["id"]
     factory(*cmd, "dismiss", key)
-    factory(*cmd, "dismiss", key, code=2)
+    assert "Expected observed" in factory(*cmd, "dismiss", key, code=2)
     factory(*cmd, "reopen", key)
     assert json.loads(factory(*cmd, "inspect", key))["status"] == "reopened"
     assert json.loads(factory(*cmd, "confirm", "integrity"))["priority"] == "P0"
@@ -84,7 +84,9 @@ def test_environment_stops_at_triage(factory, tmp_path):
     obs.event("verification", "docker_unavailable", out=out)
     (item,) = json.loads(factory("improvements", "--json", "list"))
     assert item["category"] == "ENVIRONMENT_PREREQUISITE"
-    factory("improvements", "propose", item["id"], code=2)
+    assert "Requires local triage" in factory(
+        "improvements", "propose", item["id"], code=2
+    )
 
 
 def approved(factory, tmp_path, repo, example):
@@ -146,11 +148,11 @@ def test_improvement_lifecycle(factory, tmp_path, repo, example):
         "--retries",
         "1",
     )
-    factory(*args, code=2)
+    assert "Expected reproduced" in factory(*args, code=2)
     factory(*cmd, "reproduce", key)
-    factory(*args, "--publish-draft", code=2)
+    assert "both fixtures" in factory(*args, "--publish-draft", code=2)
     run = json.loads(factory(*args))["run_id"]
-    factory(*args, code=2)
+    assert "Expected reproduced" in factory(*args, code=2)
     factory("worker", "--jobs", "2")
     item = json.loads(factory(*cmd, "inspect", key))
     assert item["status"] == "verified", factory("inspect", run)
@@ -159,7 +161,7 @@ def test_improvement_lifecycle(factory, tmp_path, repo, example):
     config = out / "improvements.toml"
     config.write_text(config.read_text() + 'integration_ref="refs/heads/integrated"\n')
     git(repo, "branch", "integrated")
-    factory(*cmd, "resolve", key, code=2)
+    assert "does not match verified candidate" in factory(*cmd, "resolve", key, code=2)
     git(repo, "apply", "--index", str(out / run / "change.patch"))
     git(
         repo,
@@ -175,7 +177,7 @@ def test_improvement_lifecycle(factory, tmp_path, repo, example):
     assert json.loads(factory(*cmd, "resolve", key))["status"] == "resolved"
     obs.event("onboarding", "unsupported", repo, out=out)
     assert json.loads(factory(*cmd, "inspect", key))["status"] == "reopened"
-    factory(*args, code=2)
+    assert "Expected reproduced" in factory(*args, code=2)
 
 
 def test_benchmark_delay(factory, tmp_path):
@@ -239,7 +241,7 @@ def test_export_private_control(factory, tmp_path, repo, monkeypatch):
     obs.event("onboarding", "unsupported", repo, out=out)
     cmd = ("improvements", "--json")
     key = json.loads(factory(*cmd, "list"))[0]["id"]
-    factory(*cmd, "export", key, code=2)
+    assert "Confirm export authorization" in factory(*cmd, "export", key, code=2)
     safe = factory(*cmd, "export", key, "--authorized")
     assert str(repo) not in safe and obs.digest(repo) not in safe
     assert "target" not in json.loads(safe)
@@ -257,7 +259,9 @@ def test_unavailable_engine(factory, repo, example, monkeypatch):
     factory("run", "--repo", repo, "--task", example / "task.toml", "--demo", code=3)
     (finding,) = json.loads(factory("improvements", "--json", "list"))
     assert finding["category"] == "ENVIRONMENT_PREREQUISITE"
-    factory("improvements", "implement", finding["id"], code=2)
+    assert "Expected reproduced" in factory(
+        "improvements", "implement", finding["id"], code=2
+    )
 
 
 def test_installation_preserves_state(factory, tmp_path, monkeypatch):
@@ -303,7 +307,7 @@ def test_blocked_parent_can_be_retired(factory, tmp_path, repo, example, monkeyp
             tmp_path,
         )
     )["run_id"]
-    factory(*cmd, "dismiss", key, code=2)
+    assert "Cannot dismiss" in factory(*cmd, "dismiss", key, code=2)
     out = tmp_path / "state"
     with closing(connect(out)) as db:
         r = Run.load(out, db, run)
@@ -314,7 +318,7 @@ def test_blocked_parent_can_be_retired(factory, tmp_path, repo, example, monkeyp
     assert json.loads(factory(*cmd, "inspect", key))["run_status"] == "blocked"
     factory(*cmd, "dismiss", key)
     factory(*cmd, "reopen", key)
-    factory("resume", run, code=2)
+    assert "Expected implementing" in factory("resume", run, code=2)
     assert json.loads(factory("inspect", run))["status"] == "blocked"
 
 

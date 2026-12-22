@@ -49,7 +49,7 @@ For locked Python, npm or mixed repositories see [managed dependencies](managed-
 
 | Setup | What to prepare |
 | --- | --- |
-| Python presets | Select `pytest`, `unittest`, `ruff-check`, or `ruff-format`. Run `sh examples/python/build-image.sh` once. The image tag is `software-factory-python:local`. |
+| Python presets | Select `pytest`, `unittest`, `ruff-check`, or `ruff-format`. Run `sh scripts/build-python-image.sh` once. The image tag is `software-factory-python:local`. |
 | Versioned profile | Set `version = 1` and define `[harness]`. Start from the [data and command profile](../examples/events/data.toml) or [browser profile](../examples/annotations/verification.toml). |
 | Legacy delivery | Use the [external profile](../examples/events/verification.toml). Add `--project-checks` to include reviewed presets from the working copy at submission. |
 
@@ -300,7 +300,7 @@ The recorded verdict survives a publication failure. `FACTORY_OFFLINE=1` or `UV_
 
 ### Self-development
 
-Use the [reference exercises](../examples/self/README.md) with an installed, reviewed harness and separate target. Keep the verifier outside the target. The same submission and authorization rules apply to other repositories.
+Use the [reference exercises](../benchmarks/self/README.md) with an installed, reviewed harness and separate target. Keep the verifier outside the target. The same submission and authorization rules apply to other repositories.
 
 | Command | Exit codes |
 | --- | --- |
@@ -366,7 +366,7 @@ The [offline CLI archive](#offline-installation) supplies Python wheels. Verific
 
 ```sh
 docker pull python:3.12-slim
-sh examples/python/build-image.sh
+sh scripts/build-python-image.sh
 sh examples/invoices/build-image.sh
 transfer="$(mktemp -d)"
 docker image save -o "$transfer/check-images.tar" python:3.12-slim software-factory-python:local invoices-check:local

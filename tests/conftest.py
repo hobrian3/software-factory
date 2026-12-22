@@ -1,4 +1,5 @@
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -48,3 +49,11 @@ def factory():
         return result.output
 
     return invoke
+
+
+@pytest.fixture
+def self_image():
+    project = tomllib.loads((EXAMPLE.parents[1] / "pyproject.toml").read_text())[
+        "project"
+    ]
+    return "software-factory-self:" + project["version"]

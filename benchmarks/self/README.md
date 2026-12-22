@@ -6,12 +6,12 @@ Never run the target CLI or import target modules on the host.
 
 ## Local exercise
 
-Start from the trusted Factory source root with the matching v0.16.0 CLI on
+Start from the trusted Factory source root with the matching v0.16.1 CLI on
 PATH, Git, Docker and Python 3.12. The historical commit below is the **target**.
 If your clone lacks that commit, obtain the reviewed history before proceeding.
 The local remote URL is for draft previews only.
 
-Preload `software-factory-self:0.16.0` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. External acceptance and enforced review both gate these runs.
+Preload `software-factory-self:0.16.1` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. External acceptance and enforced review both gate these runs.
 
 ```sh
 export FACTORY_OFFLINE=1 FACTORY_UPDATE_CHECK=0
@@ -20,7 +20,7 @@ export FACTORY_HOME="$LAB/history"
 git clone --no-local "$PWD" "$LAB/target"
 git -C "$LAB/target" checkout --detach 10dc0fc22acad1735a94aab443b686dc46819fe5
 git -C "$LAB/target" remote set-url origin https://github.com/hobrian3/software-factory.git
-cp -R examples/self "$LAB/checks"
+cp -R benchmarks/self "$LAB/checks"
 cd "$LAB"
 factory onboard --repo "$LAB/target"
 python3 -I checks/fixtures.py "$LAB/target" "$LAB/fixtures"
@@ -51,7 +51,7 @@ To onboard another repository, check its origin, committed revision, guidance, d
 
 ## Improvement demonstrations
 
-Run the following isolated controls from a trusted v0.16.0 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
+Run the following isolated controls from a trusted v0.16.1 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
 
 ```sh
 env -u UV_OFFLINE .venv/bin/pytest -q tests/test_dependencies.py::test_nexus_preparation_history

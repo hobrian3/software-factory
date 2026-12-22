@@ -226,7 +226,9 @@ def test_no_override_or_review_after_failed_verification(factory, fast, monkeypa
     monkeypatch.setattr(ScriptedReviewer, "review", lambda *_: pytest.fail())
     r = submit(factory, fast, "--max-retries", 0, code=1)
     assert r["status"] == "failed" and "reviews" not in r
-    factory("review", r["run_id"], "--review-fixtures", fast[1], code=2)
+    assert "latest candidate to pass" in factory(
+        "review", r["run_id"], "--review-fixtures", fast[1], code=2
+    )
 
 
 @pytest.fixture
@@ -302,7 +304,7 @@ def test_standalone(factory, fast, tmp_path, monkeypatch):
     assert "integrity" in factory("review", key, "--review-fixtures", folder, code=2)
 
 
-def test_fresh_read_only_codex_context(factory, fast, monkeypatch, repo, tmp_path):
+def test_fresh_read_only_codex_context(factory, fast, monkeypatch, repo):
     args, _ = fast
     original = subprocess.run
     seen = []

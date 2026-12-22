@@ -37,7 +37,7 @@ def test_discovery(factory, repo):
     assert set(details["commands"]) == {"pytest", "ruff-check", "ruff-format"}
     assert not (repo / ".factory").exists()
     factory("onboard", "--repo", repo, "--write")
-    factory("onboard", "--repo", repo, "--write", code=2)
+    assert "File exists" in factory("onboard", "--repo", repo, "--write", code=2)
     assert set(project_checks(repo)) == set(details["commands"])
 
 

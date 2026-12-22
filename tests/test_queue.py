@@ -25,7 +25,7 @@ def test_queue_block_resume(factory, tmp_path, example, repo):
     blocked = json.loads(factory("inspect", first))
     assert blocked["status"] == "blocked" and len(blocked["attempts"]) == 1
     assert json.loads(factory("inspect", second))["status"] == "passed"
-    factory("resume", second, code=2)
+    assert "Only blocked runs" in factory("resume", second, code=2)
     # The branch can advance while the run is blocked.
     git(
         repo,
@@ -144,7 +144,7 @@ def test_scripted_delivery(factory, repo, tmp_path, example):
         "--repo",
         repo,
         "--task",
-        example.parent / "self/task.toml",
+        project / "benchmarks/self/task.toml",
         "--fixtures",
         tmp_path,
     ).split()[1]

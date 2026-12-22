@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build a local check image using the factory lockfile on Linux with Python 3.12.
 set -eu
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/.."
 context=$(mktemp -d)
 trap 'rm -rf "$context"' EXIT
 uv export --locked --no-emit-project -o "$context/requirements.txt" >/dev/null

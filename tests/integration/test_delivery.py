@@ -221,7 +221,7 @@ tests="acceptance.py"
 
 
 @pytest.mark.parametrize("stage", ["acceptance", "project", "bundle"])
-def test_legacy_termination(repo, tmp_path, stage):
+def test_legacy_termination(repo, stage):
     import sys
     import time
 
