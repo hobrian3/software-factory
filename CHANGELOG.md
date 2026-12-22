@@ -2,6 +2,10 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.15.1 — Verified examples and documentation
+
+- Explain independent acceptance with a shipping boundary, organize the [working examples](examples/README.md) and update the packaged task and review guidance. [Release notes](.github/releases/v0.15.1.md)
+
 ## v0.15.0 — Repository maintenance
 
 - Check documentation drift and Python complexity, coordinate mapped guides and assess merged work.
