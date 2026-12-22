@@ -1,5 +1,7 @@
 # Software Factory
 
+Use [model-free verification](docs/reference.md#portable-verification) from any editor. Optional [Pi review](docs/reference.md#local-issue-review-with-pi) stays local.
+
 Software Factory is a local CLI for checking a Git change before you accept it. It runs checks in a disposable checkout and keeps the patch, results and inputs together so you can reproduce a failure later.
 
 Write the change yourself, use Codex or GitHub Copilot directly, or delegate a task to either CLI. The same checks decide whether the candidate passes. You decide what to apply. [GitHub draft PRs](docs/reference.md#github-draft-prs) require explicit per-checkout or per-run authorization. Factory never merges or deploys.

@@ -1,4 +1,5 @@
 import hashlib
+import json
 import subprocess
 import time
 from pathlib import Path
@@ -35,7 +36,15 @@ def is_documentation(name: str) -> bool:
     )
 
 
+def recheck_issue(run):
+    if run.report.get("issue_grant"):
+        from ..issue_delivery import recheck as validate
+
+        validate(run)
+
+
 def propose(run, agent, request, repair_of):
+    recheck_issue(run)
     report = run.report
     run.event(
         "generating",
@@ -51,6 +60,7 @@ def propose(run, agent, request, repair_of):
     called = time.monotonic()
     try:
         proposal = agent.propose(request, report.get("agent_timeout_seconds", 300))
+        recheck_issue(run)
     except (FileNotFoundError, PermissionError, ProviderUnavailable):
         call["status"] = "unavailable"
         report.pop("repair_dispatch", None)
@@ -101,6 +111,7 @@ def deliver(
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "source"
         base = workspace.snapshot(repo, root, report.get("base_commit"))
+        policy = getattr(spec, "test_integrity", None)
         mapping = report.get("requirements")
         if mapping:
             checked(
@@ -153,6 +164,7 @@ def deliver(
                 ):
                     raise RuntimeError("Required baseline check timed out")
                 already_passes = not reproduced(mapping, baseline)
+            if mapping or policy:
                 report["baseline_sha256"] = hashlib.sha256(
                     (run.path / "baseline.json").read_bytes()
                 ).hexdigest()
@@ -166,6 +178,31 @@ def deliver(
                 )
                 return
             run.save()
+        if policy:
+            baseline = json.loads(
+                replay.read_checked(
+                    run.path / "baseline.json", report["baseline_sha256"]
+                )
+            )
+            baseline.pop("output", None)
+            if baseline != report["baseline"]:
+                raise ValueError("Test integrity baseline mismatch")
+            if policy.mode == "enforce" and baseline["pytest"]["status"] != "complete":
+                report["integrity_hold"] = {
+                    "decision": "unverified",
+                    "reason": "baseline_" + baseline["pytest"]["reason"],
+                }
+                report.pop("baseline")
+                report.pop("baseline_sha256")
+                raise RuntimeError(
+                    "Test integrity baseline unverified. Inspect pytest collection and execution."
+                )
+            if (
+                report.get("integrity_hold", {})
+                .get("reason", "")
+                .startswith("baseline_")
+            ):
+                report.pop("integrity_hold")
         attempts = report["attempts"]
         feedback = ""
         failed = {
@@ -187,6 +224,8 @@ def deliver(
                 replay.apply_checked(root, saved, report["candidate_sha256"], 0o644)
             else:
                 workspace.git(root, "apply", "--index", str(saved.resolve()))
+        if policy and attempts and not pending and attempts[-1]["status"] == "passed":
+            replay.recorded_manifest(run, running=True)
         if attempts:
             feedback = attempts[-1].get("feedback", "")
             if attempts[-1]["status"] == "repeated":
@@ -202,7 +241,9 @@ def deliver(
             ):
                 recheck(run, attempts[-1])
             if not pending and attempts and attempts[-1]["status"] == "passed":
+                recheck_issue(run)
                 repair = gate(run)
+                recheck_issue(run)
                 if not repair:
                     run.finish("passed")
                     return
@@ -254,6 +295,10 @@ def deliver(
                     .decode()
                     .split("\0")[:-1]
                 )
+                if policy:
+                    if not set(changed_files) <= set(task.allowed_paths):
+                        raise ValueError("Cumulative patch outside approved scope")
+                    workspace.protect(root, changed_files)
                 if digest != report.get("patch_sha256"):
                     report.pop("manifest_sha256", None)
                     (run.path / "manifest.json").unlink(missing_ok=True)
@@ -270,7 +315,9 @@ def deliver(
                 warnings = {}
                 for name in changed_files:
                     if test_path(name) and name.endswith(".py"):
-                        issues = flags((root / name).read_text())
+                        issues = flags(
+                            (root / name).read_text(), integrity=bool(policy)
+                        )
                         if workspace.git(root, "ls-tree", "HEAD", "--", name):
                             issues.append("existing_verification_changed")
                         if issues:
@@ -331,6 +378,26 @@ def deliver(
                         )
                     ):
                         raise RuntimeError("Missing passing requirement evidence")
+                    if policy:
+                        result["test_integrity"] = harness.integrity.decision(
+                            policy,
+                            report["baseline"],
+                            result,
+                            run_id=report["run_id"],
+                            base_commit=base,
+                            candidate_sha256=report["candidate_sha256"],
+                            patch_sha256=digest,
+                            attempt=number,
+                            verification_sha256=report["verification_sha256"],
+                            baseline_sha256=report["baseline_sha256"],
+                        )
+                        report.pop("integrity_hold", None)
+                        try:
+                            harness.integrity.enforce(result)
+                        except RuntimeError:
+                            report["integrity_hold"] = result["test_integrity"]
+                            write(folder / "unverified.json", result)
+                            raise
                     if result["status"] == "failed":
                         failed.add(digest)
                 if "candidate_sha256" in report and "exit_code" in result:

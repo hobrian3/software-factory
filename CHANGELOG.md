@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.14.0 — Pytest integrity
+
+- Add portable verification guidance and optional local Pi issue review.
+
+- Compare parameterized project test outcomes against the pinned functional baseline. [Release notes](.github/releases/v0.14.0.md)
+
 ## v0.13.0 — Issue agent selection
 
 - Select Codex or Copilot per role and issue in the private operator policy.

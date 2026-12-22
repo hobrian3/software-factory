@@ -19,6 +19,7 @@ from ..models import Verification
 from ..verification import container_command, owned_container
 from ..verification import remove_container as remove_container
 from ..verification import terminate_cleanly as terminate_cleanly
+from . import integrity
 from .config import scenario_tests
 from .requirements import unique_object
 
@@ -31,6 +32,8 @@ def fingerprint():
             p.read_bytes()
             for p in (
                 DRIVER,
+                integrity.WORKER,
+                Path(integrity.__file__),
                 Path(__file__),
                 DRIVER.with_name("config.py"),
                 DRIVER.with_name("local.py"),
@@ -93,7 +96,9 @@ def process(root, runtime, argv, service=None, data=b"", *, browser=False):
                     proc.wait(timeout=5)
 
 
-def execute(root, runtime, argv, service=None, data=b"", *, browser=False):
+def execute(
+    root, runtime, argv, service=None, data=b"", *, browser=False, reporter=False
+):
     end = time.monotonic() + runtime.timeout_seconds
     output = bytearray()
     with (
@@ -106,7 +111,9 @@ def execute(root, runtime, argv, service=None, data=b"", *, browser=False):
             if not chunk:
                 return proc.wait(timeout=5), bytes(output)
             output.extend(chunk)
-            if len(output) > (12_000_000 if browser else 256_000):
+            if len(output) > (
+                12_000_000 if browser else 256_000 + (512_000 if reporter else 0)
+            ):
                 return 125, b""
         return 124, b""
 
@@ -356,12 +363,25 @@ def verify(root, spec, inputs, folder, *, hints=None, replay=False):
             if capability == "commands":
                 for job in spec.commands:
                     start = time.monotonic()
+                    argv = dependencies.command(job)
+                    selected = (
+                        spec.test_integrity and job.name == spec.test_integrity.check
+                    )
+                    if selected:
+                        argv = ["python", "-c", integrity.WORKER.read_text(), *argv[3:]]
                     code, raw = execute(
                         root,
                         job,
-                        dependencies.command(job),
+                        argv,
                         service if job.service else None,
+                        **({"reporter": True} if selected else {}),
                     )
+                    if selected:
+                        details["pytest"], raw = integrity.observe(
+                            job, prepared.get(job.name), code, raw
+                        )
+                        if len(raw) > 256_000:
+                            code, raw = 125, b""
                     if verification.docker_failed(code, raw, required=job.required):
                         raise RuntimeError("Docker failed during command " + job.name)
                     add(job.name, code, start, job.required)

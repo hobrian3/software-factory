@@ -111,12 +111,22 @@ CHECK_CONFIG = {
     "setup.cfg",
     "tox.ini",
     "pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
     ".pytest.ini",
     "ruff.toml",
     ".ruff.toml",
     "conftest.py",
     "tests.py",
 }
+
+
+def protect(root, names):
+    for name in names:
+        if Path(name).name in CHECK_CONFIG or (
+            test_path(name) and git(root, "ls-tree", "HEAD", "--", name)
+        ):
+            raise ValueError("Protected project check inputs")
 
 
 def apply(
@@ -134,12 +144,9 @@ def apply(
     ):
         raise ValueError("Expected at most 128 KB of text")
     for name in edits:
-        file = safe_file(root, name)
-        if protect_checks:
-            if file.name in CHECK_CONFIG or (
-                test_path(name) and git(root, "ls-tree", "HEAD", "--", name)
-            ):
-                raise ValueError("Protected project check inputs")
+        safe_file(root, name)
+    if protect_checks:
+        protect(root, edits)
     for name, content in edits.items():
         file = root / name
         file.parent.mkdir(parents=True, exist_ok=True)

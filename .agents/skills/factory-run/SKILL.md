@@ -15,3 +15,5 @@ factory run --repo "$TARGET_REPO" --task "$TASK_FILE" --verification "$PROFILE" 
 
 3. For an explicitly requested model-free local check use `factory verify --repo "$TARGET_REPO" --task "$TASK_FILE" --verification "$PROFILE" --json`. Never substitute generation for verification. Record the state directory, run ID and exit status. Keep the same FACTORY_HOME for `factory inspect "$RUN_ID"` and `factory status`. Exit 0 can mean queued. Check status before any resubmission. Let the harness handle retries.
 4. Compare HEAD and working state. Report the agent, baseline, attempts, checks, duration, state and available artifacts under `$FACTORY_HOME/$RUN_ID`. Redact private diagnostics. Stop before integration.
+
+For a configured working checkout, use `factory verify --repo . --json` without a coding agent. This snapshot does not authorize delivery. Pi is available only through a private issue reviewer binding. Never infer provider choice from the editor.

@@ -75,6 +75,7 @@ def record(run: Run, root: Path, result: dict):
     }
     if "requirements" in r:
         manifest["requirements"] = r["requirements"]
+    if "requirements" in r or "test_integrity" in result:
         manifest["artifacts"]["baseline.json"] = r["baseline_sha256"]
     if "runtime_images" in r:
         manifest["harness"] = dict(
@@ -115,7 +116,93 @@ def recorded_manifest(run: Run, *, running=False):
         raise ValueError("Unsupported or unrelated replay manifest")
     for name, digest in manifest["artifacts"].items():
         read_checked(run.path / name, digest)
+    if "harness" in manifest and "verification.toml" in manifest["artifacts"]:
+        spec = parse(
+            read_checked(
+                run.path / "verification.toml",
+                manifest["artifacts"]["verification.toml"],
+            )
+        )
+        if (
+            isinstance(spec, Harness)
+            and spec.test_integrity
+            and report.get("execution_type") != "verification"
+        ):
+            validate_integrity(run, manifest, spec)
     return manifest
+
+
+def integrity_record(spec, m, result):
+    a = m["artifacts"]
+    return harness.integrity.decision(
+        spec.test_integrity,
+        m["baseline"],
+        result,
+        run_id=m["run_id"],
+        base_commit=m["base_commit"],
+        candidate_sha256=m["candidate_sha256"],
+        patch_sha256=a["change.patch"],
+        attempt=m["attempt"],
+        verification_sha256=a["verification.toml"],
+        baseline_sha256=a["baseline.json"],
+    )
+
+
+def validate_integrity(run, m, spec):
+    r = run.report
+    a = m["artifacts"]
+    error = "Test integrity evidence changed or unavailable"
+    images = m["harness"]["images"]
+    if images != r.get("runtime_images") or set(images) != set(spec.runtimes()):
+        raise ValueError(error)
+    job = spec.runtimes()[spec.test_integrity.check]
+    job.image = images[job.name]
+    if not r.get("attempts") or not m.get("baseline"):
+        raise ValueError(error)
+    n = m["attempt"]
+    if not 1 <= n <= len(r["attempts"]) or (
+        n != len(r["attempts"]) and r["status"] != "failed"
+    ):
+        raise ValueError(error)
+    result = r["attempts"][n - 1]
+    for sample in (m["baseline"], result):
+        record = sample.get("pytest")
+        if record and (
+            record["check"] != job.name
+            or record["runtime_sha256"]
+            != harness.integrity.fingerprint(
+                job, sample.get("dependencies", {}).get(job.name)
+            )
+        ):
+            raise ValueError(error)
+    if (
+        "baseline.json" not in a
+        or r.get("baseline_sha256") != a["baseline.json"]
+        or m["harness"]["sha256"] != harness.fingerprint()
+        or any(m[k] != r.get(k) for k in ("base_commit", "candidate_sha256"))
+        or a["verification.toml"] != r["verification_sha256"]
+        or a["change.patch"] != r["patch_sha256"]
+    ):
+        raise ValueError(error)
+    baseline = json.loads(read_checked(run.path / "baseline.json", a["baseline.json"]))
+    baseline.pop("output", None)
+    name = f"attempts/{m['attempt']:03d}/verification.json"
+    saved = json.loads(read_checked(run.path / name, a.get(name)))
+    saved.pop("output", None)
+    expected = integrity_record(spec, m, result)
+    if (
+        baseline != r["baseline"]
+        or baseline != m["baseline"]
+        or result.get("test_integrity") != expected
+        or outcome_fields(result) != m["original"]
+        or saved != result
+        or (
+            spec.test_integrity.mode == "enforce"
+            and result["status"] == "passed"
+            and expected["decision"] != "passed"
+        )
+    ):
+        raise ValueError(error)
 
 
 def compatible(previous, current):
@@ -160,6 +247,13 @@ def compatible(previous, current):
         ("0.11.1", "0.13.0"),
         ("0.11.2", "0.13.0"),
         ("0.12.0", "0.13.0"),
+        ("0.9.2", "0.14.0"),
+        ("0.10.0", "0.14.0"),
+        ("0.11.0", "0.14.0"),
+        ("0.11.1", "0.14.0"),
+        ("0.11.2", "0.14.0"),
+        ("0.12.0", "0.14.0"),
+        ("0.13.0", "0.14.0"),
         ("0.6.1", "0.7.0"),
         ("0.6.1", "0.8.0"),
         ("0.7.0", "0.8.0"),
@@ -283,9 +377,16 @@ def verify_snapshot(candidate, snapshot, run, manifest, *, replay=False):
             from ..harness.local import select
 
             spec = select(spec, meta["capability"])
-            if meta["sha256"] != harness.fingerprint() or set(meta["images"]) != set(
-                spec.runtimes()
-            ):
+            legacy = (
+                not spec.test_integrity
+                and manifest["environment"]["packages"]["software-factory"]
+                in {"0.9.2", "0.10.0", "0.11.0", "0.11.1", "0.11.2", "0.12.0", "0.13.0"}
+                and meta["sha256"]
+                == "6471c3b41b87c599a6612906c072ef423ff91d83e2b3f8ee04bb8729be4aebc2"
+            )
+            if (not legacy and meta["sha256"] != harness.fingerprint()) or set(
+                meta["images"]
+            ) != set(spec.runtimes()):
                 raise ValueError(
                     "Harness environment mismatch. Use the original Factory build and profile."
                 )
@@ -306,6 +407,16 @@ def verify_snapshot(candidate, snapshot, run, manifest, *, replay=False):
         if isinstance(spec, Harness) and result.get("browser") != meta["browser"]:
             raise ValueError("Browser environment mismatch")
 
+        if (
+            isinstance(spec, Harness)
+            and spec.test_integrity
+            and "test_integrity" in manifest["original"]
+        ):
+            if snapshot != manifest:
+                raise ValueError("Test integrity requires the original pinned baseline")
+            result["test_integrity"] = integrity_record(spec, manifest, result)
+            harness.integrity.enforce(result)
+
     return result
 
 
@@ -320,6 +431,8 @@ def comparison(manifest, digest, result):
         "finished": now(),
         "original": original,
         "replayed": replayed,
-        "matches": original == replayed,
+        "matches": original == replayed
+        and replayed.get("pytest", {}).get("status") != "unverified"
+        and replayed.get("test_integrity", {}).get("decision") != "unverified",
         "duration_seconds": result["duration_seconds"],
     }

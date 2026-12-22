@@ -141,7 +141,15 @@ class Data(Runtime, Command):
     cases: Text
 
 
+class Integrity(Model):
+    mode: Literal["report", "enforce"]
+    check: Text
+
+
 class Harness(Model, hide_input_in_errors=True):
+    test_integrity: Integrity | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     capabilities: list[Literal["commands", "browser", "data"]] = Field(min_length=1)
     application: Application | None = None
     browser: Browser | None = None
@@ -151,6 +159,25 @@ class Harness(Model, hide_input_in_errors=True):
 
     @model_validator(mode="after")
     def validate_settings(self):
+        if policy := self.test_integrity:
+            selected_jobs = [job for job in self.commands if job.name == policy.check]
+            if len(selected_jobs) != 1:
+                raise ValueError("Select exactly one pytest command")
+            job = selected_jobs[0]
+            prefix = PRESETS["pytest"]
+            if (
+                not job.required
+                or job.service
+                or job.command[: len(prefix)] != prefix
+                or any(
+                    not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./]*", arg) or ".." in arg
+                    for arg in job.command[len(prefix) :]
+                )
+                or any(key.startswith(("PYTEST", "PYTHON")) for key in job.env)
+            ):
+                raise ValueError(
+                    "Test integrity requires a required single-process python -m pytest -p no:cacheprovider -q command"
+                )
         selected = set(self.capabilities)
         if len(selected) != len(self.capabilities) or selected != {
             n for n in ("data", "browser", "commands") if getattr(self, n)

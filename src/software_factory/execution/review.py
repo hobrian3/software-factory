@@ -11,11 +11,11 @@ from uuid import uuid4
 from .. import replay, workspace
 from ..agents.reviewer import (
     DEFAULT_REVIEWER,
-    LIVE_REVIEWERS,
     Reviewer,
     ReviewInput,
     ScriptedReviewer,
 )
+from ..agents.roles import REVIEWERS
 from ..artifacts import Run, now
 from ..models import Task
 from ..review_result import ReviewResult
@@ -66,6 +66,36 @@ def prepare(run: Run, *, standalone: bool):
             return None
     if standalone and len(patch) > 256_000:
         raise workspace.ContextTooLarge("Diff exceeds 256 KB")
+    summary = {}
+    if evidence := m["original"].get("test_integrity"):
+        result = r["attempts"][-1]
+        summary["test_integrity"] = {
+            **{
+                k: evidence[k]
+                for k in (
+                    "mode",
+                    "decision",
+                    "reason",
+                    "added",
+                    "affected",
+                    "unchanged",
+                )
+                if k in evidence
+            },
+            "outcomes": result.get("pytest", {}).get("counts", {}),
+            "advisories": sorted(
+                {
+                    flag
+                    for flags in result.get("test_quality_flags", {}).values()
+                    for flag in flags
+                }
+            ),
+            "requirements": [
+                [row["id"], row["check_id"], row["candidate"]]
+                for row in result.get("coverage", {}).get("requirements", [])[:32]
+            ],
+            "challenge": "Map each new or changed assertion in the diff to an approved requirement. Identify plausible wrong implementations that pass and material missing edge cases. Cite concrete evidence. Report ambiguous expectations as insufficient evidence. Flags alone prove no defect.",
+        }
     return ReviewInput(
         task=task,
         base_commit=m["base_commit"],
@@ -73,7 +103,7 @@ def prepare(run: Run, *, standalone: bool):
         diff=patch.decode(),
         original=original,
         candidate=candidate,
-        verification={"status": "passed", "exit_code": 0}
+        verification={"status": "passed", "exit_code": 0, **summary}
         if "harness" in m
         else m["original"],
     )
@@ -137,7 +167,10 @@ def review_once(
     if fixtures is not None:
         reviewer = ScriptedReviewer(fixtures, iteration)
     else:
-        reviewer = LIVE_REVIEWERS[provider](model)
+        options = {}
+        if r.get("review_profile") and not standalone:
+            options = dict(out=run.path.parent, approved=r["review_runtime"])
+        reviewer = REVIEWERS[provider](model, **options)
     record = dict(
         schema_version=1,
         review_id=uuid4().hex,
@@ -168,6 +201,10 @@ def review_once(
     else:
         try:
             raw = reviewer.review(request, r.get("agent_timeout_seconds", 300))
+            if not standalone and r.get("issue_grant"):
+                from ..issue_delivery import recheck
+
+                recheck(run)
             if len(raw) > 128000:
                 raise ValueError("Oversized review")
             decision = ReviewResult.model_validate_json(raw)
@@ -190,6 +227,12 @@ def review_once(
     record.update(
         duration_seconds=round(time.monotonic() - start, 3), usage=reviewer.usage
     )
+    if r.get("review_profile") and not standalone:
+        record.update(
+            profile=r["review_profile"],
+            **r["review_runtime"],
+            observed_model=reviewer.observed_model,
+        )
     record["complete"] = record["verdict"] in ("passed", "changes_requested")
     record["recommended_action"] = {
         "passed": "human_review" if run else "verify",

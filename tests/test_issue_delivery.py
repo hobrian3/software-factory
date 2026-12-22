@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from issue_fixture import evidence
+from test_pi import pi_endpoint as pi_endpoint
 
 from software_factory import issue_delivery as delivery
 from software_factory.workspace import git
@@ -562,6 +563,27 @@ def test_merge_gate_requires_complete_evidence(repo, monkeypatch, case):
 def test_parallel_conflicts_and_combined_regression(
     factory, repo, tmp_path, monkeypatch
 ):
+    parallel_issues(factory, repo, tmp_path, monkeypatch, False)
+
+
+@pytest.mark.docker
+def test_parallel_integrity(factory, repo, tmp_path, monkeypatch):
+    parallel_issues(factory, repo, tmp_path, monkeypatch, True)
+
+
+@pytest.mark.docker
+def test_integrity_prevents_publication(factory, repo, tmp_path, monkeypatch):
+    parallel_issues(factory, repo, tmp_path, monkeypatch, True, drop=True)
+
+
+@pytest.mark.docker
+def test_parallel_local_review(factory, repo, tmp_path, monkeypatch, pi_endpoint):
+    parallel_issues(factory, repo, tmp_path, monkeypatch, True, local=pi_endpoint)
+
+
+def parallel_issues(
+    factory, repo, tmp_path, monkeypatch, integrity, drop=False, local=None
+):
     import os
     import sys
 
@@ -570,6 +592,14 @@ def test_parallel_conflicts_and_combined_regression(
     (repo / "processor.py").write_text(
         "import left,right\nprint(left.value+right.value)\n"
     )
+    if integrity:
+        (repo / "test_contract.py").write_text(
+            "import left,right\ndef test_independent(): assert left.value+right.value<=1\n"
+        )
+    if drop:
+        (repo / "test_contract.py").write_text(
+            'import left,right,pytest\n@pytest.mark.parametrize("value",["A","C" if left.value+right.value else "B"])\ndef test_independent(value): assert value\n'
+        )
     git(repo, "add", ".")
     git(
         repo,
@@ -691,6 +721,41 @@ reviewer = {agent="codex", model="check"}
 implementer = {agent="codex", model="other-build"}
 reviewer = {agent="copilot", model="other-check"}
 """)
+    if integrity:
+        cases = tmp_path / "cases.json"
+        cases.write_text('[{"input":null,"expected":1}]')
+        cases.chmod(0o600)
+        profile.write_text("""version=1
+[harness]
+capabilities=["commands","data"]
+[harness.data]
+image="python:3.12-slim"
+command=["python","-B","processor.py"]
+cases="cases.json"
+[[harness.commands]]
+name="unit"
+image="software-factory-python:local"
+command=["python","-m","pytest","-p","no:cacheprovider","-q"]
+[harness.test_integrity]
+mode="enforce"
+check="unit"
+""")
+        other = tmp_path / "report.toml"
+        other.write_text(profile.read_text().replace("enforce", "report"))
+        other.chmod(0o600)
+        if drop:
+            other.write_text(profile.read_text())
+        policy.write_text(policy.read_text() + f'[profiles]\n82="{other}"\n')
+    if local is not None:
+        policy.write_text(
+            policy.read_text()
+            .replace(
+                'reviewer = {agent="copilot", model="other-check"}',
+                'reviewer = {agent="pi", model="physical-test", profile="plain"}\n[issue_agents."83"]\nreviewer = {agent="pi", model="physical-test", profile="plain"}',
+            )
+            .replace("publish = true", "publish = false")
+            .replace("merge = true", "merge = false")
+        )
     policy.chmod(0o600)
     from contextlib import closing
 
@@ -708,8 +773,99 @@ reviewer = {agent="copilot", model="other-check"}
     def cycle():
         factory("issues", "watch", "--repo", repo, "--policy", policy)
 
+    if integrity:
+        preview = json.loads(
+            factory("issues", "run", "--repo", repo, "--policy", policy, "--dry-run")
+        )
+        assert preview["issues"][0]["test_integrity"] == {
+            "mode": "enforce",
+            "check": "unit",
+        }
+        assert not (tmp_path / "calls").exists()
     cycle()
     listed = json.loads(factory("issues", "list", "--repo", repo))
+    if local is not None:
+        assert all(d["phase"] == "verified" for d in listed), listed
+        reports = [json.loads(factory("inspect", d["run"])) for d in listed]
+        assert [r["reviews"][0]["provider"] for r in reports] == ["codex", "pi", "pi"]
+        assert reports[2]["started"] >= reports[0]["finished"]
+        assert not reports[0]["reviews"][0]["findings"]
+        assert reports[2]["reviews"][0]["findings"][0]["severity"] == "low"
+        first, third = [reports[n]["attempts"][0] for n in (0, 2)]
+        for key in ["candidate_sha256", "pytest", "status"]:
+            assert first[key] == third[key]
+        assert (
+            first["test_integrity"]["decision"]
+            == third["test_integrity"]["decision"]
+            == "passed"
+        )
+        for r in reports[1:]:
+            entry = r["reviews"][0]
+            assert (
+                entry["runtime_version"] == "1.10.0"
+                and entry["model"] == entry["observed_model"] == "physical-test"
+            )
+            assert "Local Pi" in factory(
+                "draft",
+                r["run_id"],
+                "--target",
+                "sample/project",
+                "--base",
+                "main",
+                code=2,
+            )
+        calls = (tmp_path / "calls").read_bytes()
+        cycle()
+        assert (
+            len(local) == 2
+            and not remote.pulls
+            and not remote.merges
+            and calls == (tmp_path / "calls").read_bytes()
+        )
+        assert all(
+            "test_integrity" in json.dumps(body) and not body.get("tools")
+            for body in local
+        )
+        baseline = tmp_path / "state" / reports[1]["run_id"] / "baseline.json"
+        data = baseline.read_bytes()
+        baseline.unlink()
+        with closing(connect(tmp_path / "state")) as db:
+            incomplete = Run.load(tmp_path / "state", db, reports[2]["run_id"])
+            incomplete.report["review_runtime"] = {}
+            incomplete.save()
+        cycle()
+        assert (
+            json.loads(factory("issues", "list", "--repo", repo))[2]["phase"] == "held"
+        )
+        assert (
+            json.loads(factory("issues", "list", "--repo", repo))[1]["phase"] == "held"
+        )
+        baseline.write_bytes(data)
+        assert len(local) == 2 and not remote.pulls and not remote.merges
+        for name in ("codex", "copilot"):
+            (tmp_path / name).unlink()
+        shutil.rmtree(tmp_path / "state/pi")
+        monkeypatch.setattr(delivery.updates, "offline", lambda: True)
+        for d in listed:
+            assert json.loads(factory("replay", d["run"]))["matches"]
+        return
+    if drop:
+        assert [d["phase"] for d in listed] == ["failed"] * 3, listed
+        for d in listed:
+            attempt = json.loads(factory("inspect", d["run"]))["attempts"][0]
+            assert attempt["test_integrity"]["affected"] == {"missing": 1}
+            factory(
+                "draft",
+                d["run"],
+                "--target",
+                "sample/project",
+                "--base",
+                "main",
+                code=2,
+            )
+        assert not remote.pulls and not remote.merges
+        assert "ReviewResult" not in (tmp_path / "calls").read_text()
+        return
     assert [d["phase"] for d in listed] == ["merged", "held", "held"], listed
     assert "Base advanced" in listed[1]["reason"]
     assert len(remote.merges) == 1
@@ -718,6 +874,12 @@ reviewer = {agent="copilot", model="other-check"}
         r["status"] == "passed" and r["base_commit"] == original.decode().strip()
         for r in reports
     )
+    if integrity:
+        assert [r["attempts"][0]["test_integrity"]["mode"] for r in reports] == [
+            "enforce",
+            "report",
+            "enforce",
+        ]
     assert reports[2]["started"] >= reports[0]["finished"]
     assert all(len(r["attempts"]) == 1 and r["max_retries"] == 1 for r in reports)
     assert len({r["run_id"] for r in reports}) == 3
@@ -743,6 +905,9 @@ reviewer = {agent="copilot", model="other-check"}
     assert git(repo, "rev-parse", "HEAD") == original and not git(
         repo, "status", "--porcelain"
     )
+    if integrity:
+        # Standalone snapshots cannot enforce a baseline comparison.
+        profile = other
     (remote.repo / "right.py").write_text("value=1\n")
     task = tmp_path / "combined.toml"
     task.write_text(

@@ -241,7 +241,7 @@ def run(
     ] = None,
     out: Output = DEFAULT,
 ):
-    """Submit committed HEAD and drain the queue unless --queue-only."""
+    """Submit committed HEAD and drain the queue unless --queue-only. Configure pytest integrity in an external --verification profile."""
     submitted = False
     try:
         request = None
@@ -291,6 +291,12 @@ def run(
             for name in names:
                 policy += f'\n[[checks]]\nname = "{name}"\ncommand = {json.dumps(PRESETS[name])}\n'.encode()
         spec = parse(policy)
+        if (
+            isinstance(spec, Harness)
+            and spec.test_integrity
+            and definition.kind != "functional"
+        ):
+            raise ValueError("Test integrity requires a functional task")
         if isinstance(spec, Harness) and not (spec.browser or spec.data):
             raise ValueError("Independent tasks require browser or data acceptance")
         files = inputs(verification, spec, repo, named=requirements is not None)
@@ -494,7 +500,7 @@ def metrics(out: Output = DEFAULT):
 
 @app.command()
 def inspect(run_id: str, out: Output = DEFAULT):
-    """Print a run report as JSON."""
+    """Print a run report as JSON, including configured test integrity outcomes per attempt."""
     with closing(connect(out)) as db:
         try:
             report = (
@@ -995,7 +1001,7 @@ def verify(
     as_json: bool = typer.Option(False, "--json"),
     out: Output = DEFAULT,
 ):
-    """Verify Git working tree edits against committed development checks or external acceptance."""
+    """Verify working tree edits without an agent. Use committed checks or external acceptance. Standalone pytest integrity supports report mode only."""
     protect(ctx, notify=True)
     from .harness.local import HiddenEdit, local
 

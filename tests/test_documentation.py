@@ -138,3 +138,62 @@ def test_install_choices_and_offline_transfer():
         in procedure
     )
     assert 'factory status --out "$state"' in reference
+
+
+def public_paths(group, prefix=""):
+    for name, command in getattr(group, "commands", {}).items():
+        if not command.hidden:
+            yield prefix + name
+            yield from public_paths(command, prefix + name + " ")
+
+
+def documented(index):
+    paths = set()
+    for row in index.strip().splitlines():
+        parent, *commands = row.split()
+        if parent != ".":
+            paths.add(parent)
+        paths.update(
+            name if parent == "." else parent + " " + name for name in commands
+        )
+    return paths
+
+
+def test_public_index():
+
+    cli = get_command(app)
+    text = (ROOT / "docs/reference.md").read_text().split("### Public command index")[1]
+    index = text.split("```text")[1].split("```")[0]
+    assert set(public_paths(cli)) == documented(index)
+    cli.add_command(cli.commands["verify"], "unlisted")
+    assert set(public_paths(cli)) - documented(index) == {"unlisted"}
+    assert set(public_paths(cli)) == documented(index.strip() + "\n. unlisted")
+
+
+def test_issue_role_guide():
+    import tomllib
+
+    from software_factory.agents.roles import ROLES
+    from software_factory.issue_delivery import Grant
+
+    guide = (
+        (ROOT / "docs/reference.md")
+        .read_text()
+        .split("### Local issue review with Pi")[1]
+    )
+    for name, roles in ROLES.items():
+        assert f"| {name} | {', '.join(roles)} |" in guide
+    fragment = tomllib.loads(guide.split("```toml")[1].split("```")[0])
+    parsed = Grant(
+        host="github.com",
+        target="a/b",
+        repository_id=1,
+        base="trunk",
+        checkout="example",
+        state="state",
+        verification="checks",
+        allowed_paths=["sample.py"],
+        acceptance_criteria=["correct"],
+        **fragment,
+    )
+    assert parsed.agents.reviewer.profile == "plain"
