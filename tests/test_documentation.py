@@ -15,7 +15,7 @@ GUIDES = [
         "docs/**/*.md",
         "benchmarks/*.md",
         "scripts/offline/*.md",
-        "examples/*/*.md",
+        "examples/**/*.md",
         ".agents/skills/*/SKILL.md",
         ".github/releases/*.md",
     )

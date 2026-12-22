@@ -1,24 +1,60 @@
 # Software Factory
 
-Software Factory is a local-first software delivery platform for teams using
-coding agents. You choose the agent and define the acceptance checks. Factory
-verifies each proposed change independently and saves the patch, results and
-inputs for review and replay.
+**Delegate implementation. Retain control. Verify every change.**
 
-**[Try it without a model](#run-the-demo)** · [Choose a workflow](docs/README.md) · [Operator reference](docs/reference.md)
+Software Factory is a local-first engineering automation platform that turns
+requirements and GitHub issues into independently verified, reviewable code
+changes.
 
-## Why Software Factory
+[Try one business rule](docs/getting-started.md) · [Explore working examples](examples/README.md) · [Documentation](docs/README.md)
 
-Ask a coding agent to keep the first valid event for each ID. It might keep
-the **last** event and write a passing test that checks only the count.
-With two valid payloads A then B, either implementation returns one event.
-An independent check expecting A catches the mistake.
+## Why Software Factory?
 
-[Run that experiment](examples/events/README.md#which-event-survived) to see the
-wrong candidate rejected and the correction pass. The same principle applies
-to pricing rules, data migrations and API contracts. Developers decide what
-must stay true. Factory repeats those checks on each proposal so reviewers can
-focus on missing cases and design trade-offs.
+AI has made generating code easier. Knowing whether that code delivers the
+intended business outcome is still hard. A coding agent can misunderstand
+a requirement, implement the wrong behavior and write passing tests that
+repeat the same mistake.
+
+Keep editing in Codex, Claude Code, Copilot or Pi. For managed work,
+**you define success**. The agent proposes a change. Factory checks it against
+your acceptance criteria and enforces your delivery policy.
+
+## What this enables
+
+| Engineering challenge | What Factory provides |
+| --- | --- |
+| Growing backlog | [Parallel tasks](docs/reference.md#parallel-execution) with isolated workspaces and conflict checks on declared scope |
+| Misleading tests | Independent acceptance cases and optional [pytest integrity](docs/reference.md#pytest-integrity) to spot disappearing tests |
+| Repeated debugging | Bounded repairs with fresh verification |
+| Inconsistent standards across agents | Reusable checks, scope limits and review requirements |
+| Manual handoffs | Approved GitHub issue-to-PR delivery |
+| Regressions discovered later | Saved patches and [replayable evidence](docs/architecture.md#replay) |
+| Growing maintenance work | Documentation drift checks and recurring assessments |
+
+## From requirements to verified software
+
+> Customers receive free shipping on orders of $50 or more.
+
+An agent could write this function and pass tests for small and large orders.
+
+```python
+def fee(order_total):
+    return 0 if order_total > 50 else 5
+```
+
+At exactly $50, the customer still pays. We ran three independent
+[shipping checks](docs/getting-started.md#5-add-independent-acceptance) in Docker.
+
+| Order | Expected fee | Initial fee | Corrected fee |
+| --- | --- | --- | --- |
+| $49.99 | $5 | $5 | $5 |
+| **$50.00** | **Free** | **$5 — failed** | **Free** |
+| $50.01 | Free | Free | Free |
+
+The tutorial fixes the rule by charging only when `order_total < 50`. In managed delivery, Factory can
+request a correction within your retry budget and verify the new patch.
+The [event example](examples/events/README.md#which-event-survived) shows how a
+wrong result can survive a passing test.
 
 ## How it works
 
@@ -38,53 +74,55 @@ flowchart TD
     J -->|Accepted| E["Save patch and report"]
 ```
 
-For a functional change, pick an example that fails on the pinned commit
-for the intended reason. An independent reviewer can challenge the patch
-and its assumptions. A review cannot override a failed required check.
-[Follow the gates through integration](docs/architecture.md#how-a-functional-change-passes).
+[Follow the delivery gates](docs/architecture.md#how-a-functional-change-passes)
+through review, CI and optional protected merging.
+
+## Built for controlled autonomy
+
+You choose the files, checks, agents, repair budget and permissions.
+Reviewers challenge missing cases. They cannot override failed required checks.
+
+## Who is it for?
+
+Developers managing multiple projects, teams delegating a backlog and platform
+engineers setting standards across repositories.
 
 ## Use your own repository
 
-- **Working locally?** [Check your edits](docs/reference.md#portable-verification) from any editor without a model. For a small, exploratory change this may be all you need.
-- **Delegating a backlog?** [Run independent tasks concurrently](docs/reference.md#parallel-execution). Factory schedules around declared conflicts and limits repairs.
-- **Standardizing verification?** Reuse [check profiles](docs/reference.md#check-configuration) and [map requirements to cases](examples/spans/README.md). Optional [pytest integrity](docs/reference.md#pytest-integrity) detects disappearing tests even when totals stay the same.
+[Check local edits](docs/reference.md#portable-verification) without a model.
+When delegating, [map requirements to independent cases](examples/spans/README.md).
 
 ## GitHub issue delivery
 
-[Start with a read-only inbox](docs/github-delivery.md). Execution, PR publication
-and protected merging require separate permissions. **Automatic merging is off by default.**
-In [one live pilot](docs/github-delivery.md#one-issue-to-pr-pilot), a small Python
-task reached a reviewable PR in 102 seconds. Timing varies with the task and environment.
+[Start read-only](docs/github-delivery.md). Execution, publication and protected
+merging need separate grants. **Automatic merging is off by default.**
+[One small Python pilot](docs/github-delivery.md#one-issue-to-pr-pilot) took
+102 seconds from issue to PR. This is a single observation.
 
 ## Repository maintenance
 
-[Report documentation drift and new complexity](docs/maintenance.md) on PRs
-or assess a repository after 20 merges, at most once a week automatically.
-The watcher counts merges into the default branch. Scans need no model.
-[Cleanup and test retirement](docs/cleanup.md) require
-explicit approval and produce local patches for human review.
+[Model-free scans](docs/maintenance.md) can check each PR and assess the repository
+after 20 default-branch merges, at most weekly. [Cleanup and test retirement](docs/cleanup.md)
+require explicit approval and produce local patches for human review.
 
 ## Prerequisites
 
-Use Git, Python 3.12 or later and local Docker. [Verification environments](docs/reference.md#workstation-checks)
-include project commands, JSON examples and browser checks with the appropriate images.
-[Codex and Copilot](docs/github-delivery.md#issue-agents) can plan, implement or
-review issues. Plain Pi is a local reviewer pilot only. Live providers receive
-selected context and may incur costs. Replay requires the recorded environment.
+[Git, Python 3.12+ and Docker](docs/reference.md#workstation-checks).
+[Codex and Copilot](docs/github-delivery.md#issue-agents) support managed issue
+roles. Pi supports local review only. Claude Code has no managed adapter.
+Live providers receive selected context and may incur costs.
 
 ## Install
 
-[Install from a checkout](docs/getting-started.md#1-install-and-prepare-the-check-image)
+[Install from source](docs/getting-started.md#1-install-and-prepare-the-check-image)
 or use a [released offline bundle](docs/reference.md#offline-installation).
-Check the release notes for features available in your version.
 
 <a id="quickstart"></a>
 
 ## Run the demo
 
-With the CLI installed and Docker ready, follow the [scripted events walkthrough](examples/events/README.md).
-Watch the first attempt fail, inspect the repair and replay it offline.
-No model credentials are needed.
+[Watch a scripted repair](examples/events/README.md) and replay it offline
+in the same environment. No model account required.
 
 ## Choose a workflow
 

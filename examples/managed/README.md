@@ -1,14 +1,15 @@
 # Mixed Python and npm demonstration
 
-Use the local preview wheel or a development checkout. You need Git, OpenSSL, Docker with BuildKit and the cached images below. Only the image pulls require external access. Skip them if already provisioned.
+From the trusted checkout with Factory on PATH, use Python 3.12, Git,
+OpenSSL, Docker with BuildKit and the cached images below. Allow loopback
+access for preparation and leave offline flags unset for that step. Skip
+the pulls when both images are available locally.
 
 ```sh
 docker pull python:3.12-slim
 docker pull node:22-alpine
-uv run python examples/managed/demo.py
+python3 examples/managed/demo.py
 ```
-
-With the preview CLI on PATH, run `python3 examples/managed/demo.py` instead. Leave offline flags unset for the loopback preparation step.
 
 The script commits a disposable repository. It creates a temporary CA and three synthetic bearer tokens outside that repository. A loopback HTTPS server serves a Python wheel and two npm tarballs from separate paths. The scoped package uses its own token. Both npm install hooks would fail if executed. Doctor probes the host and build container. The server stops before the service, unit and build commands run.
 
