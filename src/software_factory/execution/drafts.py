@@ -80,6 +80,10 @@ def verified(run):
 
 
 def candidate(run, folder):
+    if run.report.get("cleanup"):
+        raise ValueError(
+            "Local cleanup only. Draft publication and automatic merge are unsupported."
+        )
     r = run.report
     if (
         r.get("review_profile")

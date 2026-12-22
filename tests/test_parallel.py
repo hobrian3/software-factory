@@ -553,7 +553,7 @@ def test_self_development_controls(factory, repo, example, tmp_path):
         profile.write_text(
             (source / check)
             .read_text()
-            .replace("software-factory-self:0.14.0", "software-factory-python:local")
+            .replace("software-factory-self:0.15.0", "software-factory-python:local")
         )
         tests = "test_events.py" if task == "events" else f"{task}_check.py"
         shutil.copy(source / tests, tmp_path / tests)

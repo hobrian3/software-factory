@@ -1,0 +1,42 @@
+name: Maintenance
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: [self-hosted, ephemeral-maintenance]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Inspect Git objects only
+        working-directory: ${{ runner.temp }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FACTORY_OFFLINE: '1'
+          FACTORY_UPDATE_CHECK: '0'
+        run: |
+          export FACTORY_HOME="$(mktemp -d)"
+          echo "FACTORY_HOME=$FACTORY_HOME" >> "$GITHUB_ENV"
+          /opt/factory/bin/factory maintenance check --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$HEAD_SHA" --json > "$FACTORY_HOME/report.json"
+      - name: Summarize introduced risks
+        if: always()
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 -I - <<'PY'
+          import html, json, os
+          from pathlib import Path
+          data = json.loads((Path(os.environ["FACTORY_HOME"]) / "report.json").read_text())
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(data["status"], html.escape(", ".join(data["reason"])), file=out)
+              for row in data["findings"]:
+                  if row["change"] in ("introduced", "worsened"):
+                      text = " ".join(str(row.get(k,"")) for k in ("rule","path","line","before","after","action"))
+                      print("<pre>" + html.escape(text) + "</pre>", file=out)
+          PY

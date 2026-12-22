@@ -2,6 +2,8 @@
 
 [First change](getting-started.md) · [Troubleshooting](#troubleshooting) · [Architecture](architecture.md) · [Run commands](#run-commands) · [Evaluations](#evaluations) · [Upgrades](#upgrades-and-rollback)
 
+[Issue delivery](github-delivery.md) · [Maintenance](maintenance.md) · [Approved cleanup](cleanup.md) · [Command index](#public-command-index)
+
 Run project commands from the target repository and `examples/` scripts from the Software Factory checkout. If your shell can't find `factory` after installation, add the directory printed by `uv tool dir --bin` to `PATH`.
 
 ## Workstation checks
@@ -401,12 +403,29 @@ Expect `verification_ready` to be true and `development passed`. A missing image
 
 Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, tar with gzip support, a SHA-256 utility and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
 
-Download the matching archive and `SHA256SUMS` from the [qualified v0.11.2 release](https://github.com/hobrian3/software-factory/releases/tag/v0.11.2). Choose `software-factory-0.11.2-offline-linux-amd64.tar.gz` for Linux x86_64 or `software-factory-0.11.2-offline-macos-arm64.tar.gz` for native Apple Silicon. From the download directory, set `archive` to the matching filename and run:
+Choose the [latest stable release](https://github.com/hobrian3/software-factory/releases/latest)
+or an approved earlier release. Download `SHA256SUMS` and the matching archive
+from that same release. Check the release notes for the features you need.
+An unreleased checkout may document features missing from the stable CLI.
+
+| Host | Archive name (replace `VERSION` with the release number without `v`) |
+| --- | --- |
+| Linux x86_64 | `software-factory-VERSION-offline-linux-amd64.tar.gz` |
+| Native Apple Silicon | `software-factory-VERSION-offline-macos-arm64.tar.gz` |
+
+In a new directory containing just those two downloads, verify the checksum
+before extracting. Stop on any mismatch.
 
 ```sh
-grep -F "  $archive" SHA256SUMS | shasum -a 256 -c - &&
-  tar -xzf "$archive" &&
-  (cd software-factory-offline && ./install.sh)
+(
+  set -eu
+  set -- software-factory-*-offline-*.tar.gz
+  [ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
+  awk -v archive="$1" '$2 == archive { print }' SHA256SUMS | shasum -a 256 -c -
+  tar -xzf "$1"
+  cd software-factory-offline
+  ./install.sh
+)
 ```
 
 For an existing installation, follow [upgrades and rollback](#upgrades-and-rollback). The offline CLI archive excludes Docker and project images. Follow [offline verification](#offline-verification) for those.
@@ -627,7 +646,7 @@ After approval and reproduction, preview with `factory improvements issue "$id"`
 
 Revoke with `factory onboard --repo "$checkout" --disable-issues`. A changed checkout, destination or renewed approval requires a new improvement approval and reproduction. Earlier draft approvals remain valid for drafts only. If you previously enabled drafts solely to submit issues, revoke that separate standing permission with `factory onboard --repo "$checkout" --disable-drafts`. Older improvements without a frozen issue approval need a new approval cycle before issue submission.
 
-For **draft PRs**, use [GitHub onboarding](#github-draft-prs) separately. Standing draft approval still requires push permission and can enable ordinary eligible deliveries across state homes. Improvement deliveries additionally require `drafts = true` and explicit `--publish-draft` on a live implementation. Review the task scope and target workflows first. Use the draft command for preview and reconciliation. Factory never merges or releases.
+For **draft PRs**, use [GitHub onboarding](#github-draft-prs) separately. Standing draft approval still requires push permission and can enable ordinary eligible deliveries across state homes. Improvement deliveries additionally require `drafts = true` and explicit `--publish-draft` on a live implementation. Review the task scope and target workflows first. Use the draft command for preview and reconciliation. The improvement workflow stops at a draft PR. Only [issue delivery](github-delivery.md#protected-merging) supports separately authorized protected merging.
 
 ### Effectiveness
 
@@ -639,238 +658,31 @@ Recurrence uses observed reopenings per resolution. Timing starts at first obser
 
 ## GitHub issue inbox
 
-The development issue inbox uses the selected Git remote and existing GitHub CLI
-authentication. Use repository metadata and Issues read permissions. For a GitHub
-Enterprise host, use the existing private GitHub host configuration.
-
-```sh
-factory issues sync --repo .
-factory issues list --repo .
-factory issues draft 42 --repo .
-factory issues watch --repo . --interval 60
-```
-
-Sync imports open issues labeled `factory`. List and draft use the private inbox
-offline. Draft shows the cached request reference and whether it was held at
-the last sync. Stop the foreground watcher with Ctrl+C. A failed poll retains
-the previous snapshot. The label identifies requests for inspection. Delivery requires the separate operator grant below.
-
-For a scoped task preview, keep a mode-0600 operator policy and verification
-profile outside the checkout. Fill the approval table with the immutable
-issue ID and exact revision from the latest inbox entry.
-
-```toml
-host = "github.com"
-target = "example/service"
-repository_id = 99
-base = "trunk"
-verification = "/absolute/private/verification.toml"
-allowed_paths = ["service.py"]
-acceptance_criteria = ["Match the independently recorded service output"]
-
-[approvals]
-200 = "replace-with-the-cached-issue-revision"
-```
-
-```sh
-factory issues draft 42 --repo . --policy "$policy"
-```
-
-The preview includes untrusted issue text for local inspection and hashes of
-the verification inputs. An issue edit invalidates the approval on the next
-successful sync.
+[Sync labeled issues and inspect cached requests](github-delivery.md#github-issue-inbox) without dispatching work.
 
 ## GitHub issue delivery
 
-Use one dedicated runner, one private Factory state home and one writer per
-target. Coordination uses local SQLite and file locks. Independent runners or
-state homes cannot coordinate issue ownership. Keep the same state home for
-recovery. Start from a trusted checkout with Git, Docker, a preloaded verification
-image, Codex and authenticated GitHub CLI. GitHub discovery uses the configured
-remote, origin or a sole remote. Configure `remote` and `enterprise_hosts` in
-the existing private GitHub settings for enterprise hosts.
-
-Read access needs repository metadata, issues, issue events and Git contents.
-Publishing additionally needs contents and pull request write permission.
-Merge monitoring reads checks, pull requests, reviews, review threads, rules and
-branch protection (administration read). Use an identity subject to branch
-protection. Grant no bypass. Check enterprise support before enabling writes.
-
-[GitHub branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
-is available on public repositories with GitHub Free. Private repositories
-require Pro, Team or Enterprise. If protection cannot be enforced or inspected,
-keep automatic merging disabled.
+[Check runner prerequisites and GitHub permissions](github-delivery.md#github-issue-delivery) before granting access.
 
 ### One-time setup
 
-Choose a private directory outside every checkout. Prepare a reviewed external
-verification profile and operator-owned acceptance files. The example uses
-the existing independent Python profile format. Make the profile and policy
-mode 0600 and remove group and other write permissions from test inputs.
-Set the absolute state path before discovery.
-
-```sh
-export FACTORY_HOME="$HOME/.local/state/factory-runner"
-policy="$HOME/.config/software-factory/service.toml"
-factory issues setup --repo .
-factory issues sync --repo .
-factory issues list --repo .
-```
-
-Copy the six identity values from setup into the private policy. The following
-illustrates a reusable class of work. Replace the example values. Enabling
-execution authorizes live planning, implementation and independent
-review. The call budget uses one planning response and at most one initial
-implementation plus `retries` repairs per issue. Use provider-side billing
-limits for monetary caps. `batch` limits newly reserved issues per cycle.
-
-```toml
-host = "github.com"
-target = "example/service"
-repository_id = 99
-base = "trunk"
-checkout = "opaque-checkout-identity-from-setup"
-state = "/absolute/private/state"
-verification = "/absolute/private/verification.toml"
-allowed_paths = ["src/service.py", "src/format.py"]
-acceptance_criteria = ["Match the external service contract"]
-maintainers = ["approved-maintainer"]
-execute = false
-publish = false
-merge = false
-paused = false
-jobs = 2
-batch = 2
-timeout = 600
-retries = 1
-checks = ["verify"]
-sensitive_paths = ["auth/"]
-```
-
-Each sync makes one additional GraphQL read per imported issue. Allow read access
-to issue text, labels, label actors and timeline events. Verify these fields on
-your Enterprise version. Each authorization check reads fresh REST and GraphQL
-evidence. Size the polling interval for the issue count and API budget. More
-than 100 labels or 100 filtered events, conflicting snapshots or an unknown
-active label application or actor leave the issue ineligible. An empty revision
-indicates unavailable evidence. A transport failure retains the prior inbox.
-
-Comments and PR references can advance GitHub's activity timestamp without
-changing approval. Text edits, renames, label changes (including a temporary
-hold), closure, reopening and transfer invalidate earlier delivery evidence.
-After upgrade, sync again and inspect the current request before replacing
-an explicit revision. A stale explicit entry blocks maintainer fallback.
-Previous receipts and held PRs stay in place for manual review. Restarting
-the watcher cannot renew an approval or republish a held delivery.
-
-A trusted maintainer applies `factory` strictly after the latest edit. Alternatively
-use the exact issue ID and revision under `[approvals]`. Optional `[profiles]`
-entries map immutable issue IDs to private profile paths. Optional `[after]`
-entries map issue IDs to arrays of prerequisite issue numbers. Ordering waits
-for a passing delivery, while integration requires a refreshed base.
-Set `batch` and `jobs` above one to admit and run independent issues together.
-The worker serializes overlapping writes and conflicting reads, including
-repository guidance. Integration runs serially. After a merge, Factory fetches
-the updated default branch into private storage. A peer verified on the old
-base needs human revalidation. An unclear plan or missing acceptance requires
-operator clarification.
+[Bind a private policy to a checkout and state home](github-delivery.md#one-time-setup).
 
 ### Issue agents
 
-Append these tables to the private policy **before** starting a batch. Replace
-the example ID with the immutable `issue_id` from `factory issues list`. Replace
-the example model with an approved identifier or omit it for the adapter default.
-
-```toml
-[agents]
-planner = { agent = "codex" }
-implementer = { agent = "copilot", model = "approved-copilot-model-id" }
-reviewer = { agent = "codex" }
-
-[issue_agents."200"]
-implementer = { agent = "codex" }
-reviewer = { agent = "copilot" }
-```
-
-Each issue binding replaces the entire repository binding for that role.
-Unspecified roles default to Codex. A legacy top-level `model` applies to all
-three Codex roles. To migrate, remove it and put that model on each desired
-role. Do not combine the two formats. Agent choices grant no permissions.
-
-Install each selected CLI on the runner. Configure Codex as for ordinary
-deliveries and supply `COPILOT_GITHUB_TOKEN` only through the worker environment
-for Copilot. GitHub CLI authentication alone does not supply this token.
-Dry runs show requested models with availability unverified. They refresh
-GitHub reads without executing providers. Inspect `planner_agent`, `planner_model`,
-`agent`, `agent_model`, `review_agent` and `review_model` with `factory inspect`.
-A null model requests the default. These are requests, not proof of the
-served model. Older runs may have no planner evidence.
-
-Planning, implementation and independent review use separate sessions.
-Repairs retain the implementer. There is no automatic fallback. Inspect
-ambiguous calls before explicitly retrying a pre-execution hold. Editing
-even one override changes the whole grant and can suspend other deliveries.
-To roll back, stop polling, reconcile outstanding work under its original
-policy, then restore the previous settings for new work. Keep all receipts.
+[Select a planner, implementer and reviewer](github-delivery.md#issue-agents) for a repository or one issue.
 
 ### Daily operation
 
-```sh
-factory issues run --repo . --policy "$policy" --dry-run
-factory issues draft 42 --repo . --policy "$policy"
-factory issues run --repo . --policy "$policy"
-factory issues watch --repo . --policy "$policy" --interval 60
-factory issues list --repo .
-```
-
-The dry run refreshes the cache and previews work. Set `execute = true` to
-authorize dispatch. Add `publish = true` to open ready linked PRs for human
-review. Set `merge = true` only for approved automatic integration. The
-conservative automatic path requires strict required checks pinned to their
-GitHub app, enforced protection, complete rule evidence, a clean merge state
-and resolved threads. Merge queues, unsupported rules, missing approval,
-sensitive changes and changed bases require human handling. Inspect the
-recorded reason and original run. Changes to policy or acceptance evidence
-invalidate the earlier grant. A stale PR needs fresh verification and review.
+[Preview a cycle or start a watcher](github-delivery.md#daily-operation).
 
 ### Protected merging
 
-Enable merge commits and require a PR. Require branches to be up to date,
-pin each required check to its GitHub App, enforce protection for administrators
-and require conversation resolution. Match `checks` to the exact job names.
-Use classic protection without additional active rulesets or a merge queue.
-Factory submits the verified head with the merge-commit method. It never
-approves its own work or uses an administrator override.
-
-With a PR review policy and no GitHub review decision, Factory requires an
-explicit zero approval count and both code-owner and last-push approval
-requirements disabled. A positive requirement needs an approved decision.
-A pending check waits. Failed checks, a return to draft or a required human
-decision leave the PR open. Inspect the hold before taking further action.
+[Check the protections required for automatic merging](github-delivery.md#protected-merging). The default is off.
 
 ### Pause and recovery
 
-Use Ctrl+C to stop polling. Set `paused = true` in the policy to suspend the
-next authorized action, or remove the policy to revoke it. To start a paused
-process set `FACTORY_ISSUES_PAUSED=1`. Use `hold` or `factory-hold` on a
-request or PR. An in-flight provider call can finish. Inspect local status
-and evidence before retrying.
-
-```sh
-factory issues list --repo .
-factory inspect "$run_id"
-factory issues reconcile 42 --repo . --policy "$policy"
-factory issues retry 42 --repo . --policy "$policy"
-factory issues run --repo . --policy "$policy"
-FACTORY_OFFLINE=1 factory replay "$run_id"
-```
-
-Reconciliation reads matching PR identities. Retry releases only inspected
-pre-execution reservations. A fresh cycle checks prior branch and PR receipts
-and can recover a confirmed remote success. Investigate ambiguous writes,
-interrupted provider dispatch and failed deliveries manually. Never repeat an
-uncertain write. Use a new approved request for a new attempt after terminal
-failure. Retain the private state and Git mirror for replay.
+[Pause a watcher and reconcile an uncertain delivery](github-delivery.md#pause-and-recovery).
 
 ## Portable verification
 
@@ -931,4 +743,34 @@ improvements list inspect analyze dismiss reopen confirm propose approve reprodu
 issues sync list draft watch run setup retry reconcile
 eval list run compare review
 bundle create inspect verify
+maintenance check assess status cleanup
 ```
+
+## Maintenance
+
+The mapped defaults below are checked against their Python declarations.
+`factory worker` resolves `@DEFAULT` from the state directory.
+
+| Interface | Default |
+| --- | --- |
+| `factory worker --out` | `@DEFAULT` |
+| `factory worker --jobs` | `1` |
+| `factory worker --per-repo` | `1` |
+| `Grant.jobs` | `1` |
+| `Grant.batch` | `2` |
+| `Grant.retries` | `1` |
+| `Grant.merge` | `false` |
+| `Grant.publish` | `false` |
+
+### Installation and opt-in
+
+[Configure a read-only PR check and a recurring assessment](maintenance.md#installation-and-opt-in).
+
+### Watcher recovery
+
+[Inspect pending merges and recover a failed scan](maintenance.md#watcher-recovery).
+
+### Prepare an approved local cleanup
+
+Use the [cleanup pilot guide](cleanup.md) to inspect a finding, approve an exact
+operation and verify a local patch. Scanning alone never authorizes a change.

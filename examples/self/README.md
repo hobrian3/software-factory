@@ -30,7 +30,7 @@ factory status --json
 factory findings --repo "$LAB/target"
 ```
 
-Preload `software-factory-self:0.14.0` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. Only external acceptance decides delivery.
+Preload `software-factory-self:0.15.0` first. From trusted source, `sh scripts/build-self-image.sh` builds it using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git and tini. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. The repository profile supplies development checks. Only external acceptance decides delivery.
 
 Each task changes one module. Discovery recognizes suffix tests, events record the originating run ID and metrics rejects negative samples. The acceptance checks run outside the target and examine JSON from Docker. Fixture proposals and passing review responses are scripted controls. Human or live independent review remains necessary for real changes. To exercise serialization, queue discovery twice. To exercise ordering, append `--after RUN_ID` for each prerequisite to another queued submission. No preceding patch is integrated.
 
@@ -46,7 +46,7 @@ To onboard another repository, check its origin, committed revision, guidance, d
 
 ## Improvement demonstrations
 
-Run the following isolated controls from a trusted v0.14.0 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
+Run the following isolated controls from a trusted v0.15.0 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
 
 ```sh
 env -u UV_OFFLINE .venv/bin/pytest -q tests/test_dependencies.py::test_nexus_preparation_history

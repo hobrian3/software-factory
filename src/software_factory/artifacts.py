@@ -265,7 +265,15 @@ def outcome_fields(result):
     """Compare verifier decisions independently of timing and diagnostic text."""
     fields = {
         k: result[k]
-        for k in ("status", "exit_code", "checks", "name", "pytest", "test_integrity")
+        for k in (
+            "status",
+            "exit_code",
+            "checks",
+            "name",
+            "pytest",
+            "test_integrity",
+            "maintenance",
+        )
         if k in result
     }
     if "acceptance" in result:

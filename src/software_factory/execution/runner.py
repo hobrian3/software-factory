@@ -369,6 +369,15 @@ def deliver(
                         result = harness.verify_candidate(
                             verified, spec, tests, folder, image
                         )
+                        if selection := report.get("maintenance_selection"):
+                            from .. import maintenance
+
+                            evidence = maintenance.candidate(
+                                verified, base, selection, result
+                            )
+                            with run.db:
+                                maintenance.schema(run.db)
+                                maintenance.store(run.db, evidence, "candidate")
                     if (
                         mapping
                         and result["status"] == "passed"

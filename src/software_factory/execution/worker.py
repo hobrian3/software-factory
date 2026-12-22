@@ -66,6 +66,11 @@ def execute(run: Run):
                 checked(Path(path), digests[name])
         pin(run, spec)
         tests = checked(run.path / "acceptance.py", r["tests_sha256"])
+        if r.get("cleanup"):
+            from ..maintenance.delivery import execute as execute_cleanup
+
+            execute_cleanup(run, spec, tests)
+            return
         if r["agent"] in LIVE_AGENTS:
             provider = LIVE_AGENTS[r["agent"]]
             agent = (
@@ -148,6 +153,14 @@ def drain(
             if run.report["status"] != "blocked":
                 raise ValueError("Only blocked runs can resume")
             r = run.report
+            if r.get("cleanup_started"):
+                raise ValueError(
+                    "Preserve the recorded cleanup attempt. Reconcile before a new proposal."
+                )
+            if r.get("cleanup") and (
+                review_repair or review_evidence or timeout is not None
+            ):
+                raise ValueError("Cleanup cannot expand review or execution budgets")
             if r.get("improvement_id"):
                 from ..improvements import active
 

@@ -67,6 +67,14 @@ def prepare(run: Run, *, standalone: bool):
     if standalone and len(patch) > 256_000:
         raise workspace.ContextTooLarge("Diff exceeds 256 KB")
     summary = {}
+    if cleanup := m.get("cleanup"):
+        summary["cleanup"] = dict(
+            operation=cleanup["operation"],
+            retired=len(cleanup["proof"]["removed"]),
+            withdrawn=sum(bool(r["withdrawn"]) for r in cleanup["proof"]["removed"]),
+            duplicate=sum(bool(r["retained"]) for r in cleanup["proof"]["removed"]),
+            challenge="Verify the exact structural improvement, surviving obligations and behavior. Require human review before integration.",
+        )
     if evidence := m["original"].get("test_integrity"):
         result = r["attempts"][-1]
         summary["test_integrity"] = {
@@ -96,6 +104,13 @@ def prepare(run: Run, *, standalone: bool):
             ],
             "challenge": "Map each new or changed assertion in the diff to an approved requirement. Identify plausible wrong implementations that pass and material missing edge cases. Cite concrete evidence. Report ambiguous expectations as insufficient evidence. Flags alone prove no defect.",
         }
+    if doc := m["original"].get("maintenance"):
+        summary["maintenance"] = dict(
+            documentation=doc["documentation"],
+            guides=doc["guides"],
+            reason=doc["reason"],
+            challenge="Check changed public behavior, examples and defaults against the mapped guide. Cite concrete discrepancies.",
+        )
     return ReviewInput(
         task=task,
         base_commit=m["base_commit"],
@@ -105,7 +120,7 @@ def prepare(run: Run, *, standalone: bool):
         candidate=candidate,
         verification={"status": "passed", "exit_code": 0, **summary}
         if "harness" in m
-        else m["original"],
+        else {**m["original"], **summary},
     )
 
 

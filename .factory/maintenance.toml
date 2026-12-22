@@ -1,0 +1,14 @@
+version = 1
+exclude = ["vendor", "generated"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "worker"
+command = "factory worker"
+guide = "docs/reference.md"
+
+[[interfaces]]
+source = "src/software_factory/issue_delivery.py"
+symbol = "Grant"
+settings = ["jobs", "batch", "retries", "merge", "publish"]
+guide = "docs/reference.md"
