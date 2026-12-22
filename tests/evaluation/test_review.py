@@ -915,13 +915,10 @@ def test_later_repair_retains_earlier_requirements(
 
 
 def test_review_repair_requires_explicit_binding(factory, fast):
-    from rich.text import Text
-
     args, _ = fast
 
     def rejected(*options):
-        # Typer highlights option names in GitHub Actions diagnostics.
-        return Text.from_ansi(factory(*args, *options, code=2)).plain
+        return factory(*args, *options, code=2)
 
     for mode in ("off", "advisory"):
         assert "requires --review enforced" in rejected(

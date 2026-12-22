@@ -245,10 +245,11 @@ def test_before_after_pr_trigger():
     workflow = (
         Path(__file__).parents[1] / ".github/workflows/maintenance.yml"
     ).read_text()
-    assert (
-        "pull_request_target:" in workflow
-        and "opened, reopened, synchronize" in workflow
-    )
+    assert "  pull_request:" in workflow and "pull_request_target:" not in workflow
+    assert "opened, reopened, synchronize" in workflow
+    assert "runs-on: ubuntu-24.04" in workflow and "secrets." not in workflow
+    assert 'test "$(git rev-parse HEAD)" = "$BASE_SHA"' in workflow
+    assert 'test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"' in workflow
     assert "ref: ${{ github.event.pull_request.base.sha }}" in workflow
     assert "persist-credentials: false" in workflow and "contents: read" in workflow
     assert 'git fetch --no-tags origin "refs/pull/$NUMBER/head"' in workflow

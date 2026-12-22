@@ -100,6 +100,15 @@ def events(tmp_path, key):
     ]
 
 
+def test_highlighted_worker_diagnostic(factory, monkeypatch):
+    from typer import rich_utils
+
+    monkeypatch.setattr(rich_utils, "FORCE_TERMINAL", True)
+    error = factory("worker", "--jobs", "bad", code=2)
+    assert "Invalid value for '--jobs'" in error
+    assert "\x1b[" not in error
+
+
 @pytest.mark.parametrize("jobs", ["0", "-1", "3", "bad"])
 def test_invalid_jobs_before_dispatch(factory, queue, tmp_path, jobs):
     assert "--jobs" in factory("worker", "--jobs", jobs, code=2)
