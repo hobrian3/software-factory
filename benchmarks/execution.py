@@ -523,6 +523,32 @@ def report(db, folder, session, compare=None):
     print("\n".join(lines))
 
 
+def compare_sessions(db, home, sessions, parser):
+    ids = (
+        sessions
+        or [
+            v[0]
+            for v in db.execute("SELECT id FROM sessions ORDER BY started DESC LIMIT 2")
+        ][::-1]
+    )
+    if not 1 <= len(ids) <= 2 or any(len(s) != 32 or not s.isalnum() for s in ids):
+        parser.error("Provide one or two session IDs")
+    report(db, home / ("-".join(ids)), ids[-1], ids[0] if len(ids) == 2 else None)
+
+
+def selected_scenarios(args, parser):
+    scenarios = args.scenarios
+    if scenarios is None:
+        scenarios = "ABCDEFGHI" if args.full else "ABCD"
+    if args.profile and "A" not in scenarios:
+        parser.error("--profile requires A")
+    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", args.baseline):
+        parser.error("Specify a trusted release tag such as v0.16.0")
+    if not scenarios or any(s not in MATRIX for s in scenarios):
+        parser.error("Choose A through I")
+    return scenarios
+
+
 def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -560,27 +586,8 @@ def main():
     home.mkdir(parents=True, exist_ok=True)
     db = history(home / "history.sqlite3")
     if args.compare is not None:
-        ids = (
-            args.compare
-            or [
-                v[0]
-                for v in db.execute(
-                    "SELECT id FROM sessions ORDER BY started DESC LIMIT 2"
-                )
-            ][::-1]
-        )
-        if not 1 <= len(ids) <= 2 or any(len(s) != 32 or not s.isalnum() for s in ids):
-            parser.error("Provide one or two session IDs")
-        report(db, home / ("-".join(ids)), ids[-1], ids[0] if len(ids) == 2 else None)
-        return
-    if args.scenarios is None:
-        args.scenarios = "ABCDEFGHI" if args.full else "ABCD"
-    if args.profile and "A" not in args.scenarios:
-        parser.error("--profile requires A")
-    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", args.baseline):
-        parser.error("Specify a trusted release tag such as v0.16.0")
-    if not args.scenarios or any(s not in MATRIX for s in args.scenarios):
-        parser.error("Choose A through I")
+        return compare_sessions(db, home, args.compare, parser)
+    scenarios = selected_scenarios(args, parser)
     session = uuid.uuid4().hex
     print("Session", session, flush=True)
     folder = home / session
@@ -614,7 +621,7 @@ def main():
         ]
         tags = ["python:3.12-slim"]
         revision = None
-        if "I" in args.scenarios:
+        if "I" in scenarios:
             tags.append(f"software-factory-self:{version}")
             revision = git(
                 ROOT,
@@ -625,14 +632,14 @@ def main():
             )
         host = machine(tags)
         baseline = old = None
-        if any("stable" in MATRIX[case] for case in args.scenarios):
+        if any("stable" in MATRIX[case] for case in scenarios):
             if args.baseline == "v" + version:
                 parser.error("Select a distinct stable baseline")
             baseline, old, _ = install(
                 root, args.baseline[1:], "refs/tags/" + args.baseline, house
             )
         candidate, new, source = install(root, version, None, house)
-        setup(root, source, ROOT, revision, args.scenarios)
+        setup(root, source, ROOT, revision, scenarios)
         cap = min(4, host["cpu"], host["MemAvailable"] // (1024 * 1024))
         if not cap:
             raise RuntimeError("Insufficient available memory for the benchmark")
@@ -653,7 +660,7 @@ def main():
             baseline=baseline["wheel_sha256"] if baseline else None,
         )
         plan = {}
-        for case in dict.fromkeys(args.scenarios):
+        for case in dict.fromkeys(scenarios):
             for mode in MATRIX[case]:
                 if (int(MODES[mode][1]) if MODES[mode] else 1) <= cap:
                     plan[case, mode] = (10 if case == "A" else 5) if args.full else 1
@@ -668,7 +675,7 @@ def main():
                 ("G", "recovery"),
                 ("H", "publication"),
             ]:
-                if case in args.scenarios:
+                if case in scenarios:
                     plan[probe, "probe"] = 5 if args.full else 1
         meta = dict(
             schema=SCHEMA,

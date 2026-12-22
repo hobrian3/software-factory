@@ -119,9 +119,11 @@ def test_issue_reservation(factory, issues, tmp_path, repo, example, monkeypatch
     monkeypatch.setenv("FACTORY_OFFLINE", "1")
     assert "explicit export authorization" in factory(*submit, code=2)
     monkeypatch.delenv("FACTORY_OFFLINE")
-    for value in ("changed", "disabled"):
+    for value, expected in (
+        ("changed", "identity changed"),
+        ("disabled", "Issues enabled"),
+    ):
         control.write_text(value)
-        expected = "identity changed" if value == "changed" else "Issues enabled"
         assert expected in factory(*submit, code=2)
     control.write_text(mode)
     git(repo, "remote", "set-url", "origin", "git@github.com:other/target.git")
