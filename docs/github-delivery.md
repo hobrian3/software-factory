@@ -206,7 +206,8 @@ invalidate the earlier grant. A stale PR needs fresh verification and review.
 
 ## Protected merging
 
-Keep `merge = false` for human integration. Before opting in, enable merge
+Keep `merge = false` for human integration. Approval to publish a draft or
+linked PR grants no merge rights. Before opting in, enable merge
 commits and require a PR. Require branches to be up to date,
 pin each required check to its GitHub App, enforce protection for administrators
 and require conversation resolution. Match `checks` to the exact job names.
@@ -245,3 +246,17 @@ and can recover a confirmed remote success. Investigate ambiguous writes,
 interrupted provider dispatch and failed deliveries manually. Never repeat an
 uncertain write. Use a new approved request for a new attempt after terminal
 failure. Retain the private state and Git mirror for replay.
+
+## One issue-to-PR pilot
+
+In one v0.12 qualification run, a watcher delivered a small Python event-counting
+command on GitHub. The operator supplied the scope and independent checks and
+approved the issue revision. GitHub recorded PR creation **102 seconds** after
+issue creation. Codex ran once each for planning, implementation and independent
+review. The nine checks failed on the base and passed on the first candidate.
+The run needed no repair or manual code correction.
+
+The published tree matched the reconstructed candidate. Offline replay matched,
+and polling again after restart produced no duplicate delivery. Merging was
+disabled. This single run established compatibility for that setup. It cannot
+predict turnaround, review accuracy or savings on other tasks.

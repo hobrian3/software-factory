@@ -4,6 +4,11 @@ Use this local pilot for one approved change at a time. Scans never delete
 anything. Only a worker can turn an approved request into a verified local
 patch. A person reviews and integrates it separately.
 
+Use retirement only when a requirement was withdrawn or a surviving check
+provides equivalent coverage. A flaky, slow or failing test needs investigation.
+Retirement cannot rescue a failed delivery or change its recorded verdict.
+See [supported edits](#supported-edits) before preparing a plan.
+
 ## Find a candidate
 
 Follow the [maintenance setup](maintenance.md#installation-and-opt-in). Set `suggestions = true` next to `version = 1` in the approved

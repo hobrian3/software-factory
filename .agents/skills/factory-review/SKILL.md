@@ -15,3 +15,11 @@ For saved deliveries, follow these steps.
 4. Separate recorded evidence from replay. Mark each criterion covered, violated or unverified. Report defects by severity with file, line, input and expected versus actual behavior. Conclude **Changes needed**, **Insufficient evidence** or **Ready for human review**. Do not publish or merge.
 
 Check the attempt's test integrity summary against independent acceptance. Challenge changed assertions with a concrete wrong implementation. Separate advisory flags from demonstrated defects. Pi issue reviews remain local.
+
+Check each changed reader action against the target's guide and approved
+revision. Test an omitted option as well as an explicit value. Compare parser
+and installed help, schema and actual defaults, release assets and installation
+steps, approved requirements and recorded results. Other projects supply
+structure only. Give a reason for each `updated`, `update_required`,
+`no_update_required` or `unverified` decision. Flag contradictions and
+missing permissions. Never infer guarantees from passing examples.

@@ -1,57 +1,91 @@
 # Software Factory
 
-Software Factory is a local CLI that checks a Git change before you accept it.
-Use your own editor or ask a coding agent to propose a patch. Factory runs
-checks in isolation and saves the patch, results and inputs for inspection
-and replay.
+Software Factory is a local-first software delivery platform for teams using
+coding agents. You choose the agent and define the acceptance checks. Factory
+verifies each proposed change independently and saves the patch, results and
+inputs for review and replay.
 
-**[Verify your first change](docs/getting-started.md)** · [Try the demo](#run-the-demo) · [Operator reference](docs/reference.md)
+**[Try it without a model](#run-the-demo)** · [Choose a workflow](docs/README.md) · [Operator reference](docs/reference.md)
+
+## Why Software Factory
+
+Ask a coding agent to keep the first valid event for each ID. It might keep
+the **last** event and write a passing test that checks only the count.
+With two valid payloads A then B, either implementation returns one event.
+An independent check expecting A catches the mistake.
+
+[Run that experiment](examples/events/README.md#which-event-survived) to see the
+wrong candidate rejected and the correction pass. The same principle applies
+to pricing rules, data migrations and API contracts. Developers decide what
+must stay true. Factory repeats those checks on each proposal so reviewers can
+focus on missing cases and design trade-offs.
+
+## How it works
+
+```mermaid
+flowchart TD
+    R["Requirement or GitHub issue"] --> G["Operator approves scope and acceptance criteria"]
+    G --> P["Plan within approved scope"]
+    P --> W["Isolate tasks and run eligible work in parallel"]
+    W --> B["Check the pinned baseline"]
+    B -->|Defect reproduced| A["Coding agent proposes a patch"]
+    B -->|Already passes| S["Stop before implementation"]
+    A --> V["Factory verifies in Docker"]
+    V -->|Retry allowed| A
+    V -->|Stop| H["Inspect failure"]
+    V -->|Passed| J["Review policy"]
+    J -->|Blocker| H
+    J -->|Accepted| E["Save patch and report"]
+```
+
+For a functional change, pick an example that fails on the pinned commit
+for the intended reason. An independent reviewer can challenge the patch
+and its assumptions. A review cannot override a failed required check.
+[Follow the gates through integration](docs/architecture.md#how-a-functional-change-passes).
 
 ## Use your own repository
 
-Start with [local verification](docs/reference.md#portable-verification) to check
-your edits without a model. For managed work, define the scope and independent
-acceptance checks. Factory can [run independent tasks in parallel](docs/reference.md#parallel-execution),
-limit repairs and request a fresh review.
+- **Working locally?** [Check your edits](docs/reference.md#portable-verification) from any editor without a model. For a small, exploratory change this may be all you need.
+- **Delegating a backlog?** [Run independent tasks concurrently](docs/reference.md#parallel-execution). Factory schedules around declared conflicts and limits repairs.
+- **Standardizing verification?** Reuse [check profiles](docs/reference.md#check-configuration) and [map requirements to cases](examples/spans/README.md). Optional [pytest integrity](docs/reference.md#pytest-integrity) detects disappearing tests even when totals stay the same.
 
 ## GitHub issue delivery
 
-[Connect a repository](docs/github-delivery.md) to inspect labeled issues or
-delegate approved work. Execution, PR publication and protected merging each
-require explicit permission. **Automatic merging is off by default.** You can
-leave verified PRs open for human review.
+[Start with a read-only inbox](docs/github-delivery.md). Execution, PR publication
+and protected merging require separate permissions. **Automatic merging is off by default.**
+In [one live pilot](docs/github-delivery.md#one-issue-to-pr-pilot), a small Python
+task reached a reviewable PR in 102 seconds. Timing varies with the task and environment.
 
 ## Repository maintenance
 
-[Check documentation and code complexity](docs/maintenance.md) on pull requests
-or assess a whole repository. Scans are model-free and report findings by
-default. [Approved cleanup](docs/cleanup.md) prepares a local patch for human
-review. A scan alone never changes the repository.
+[Report documentation drift and new complexity](docs/maintenance.md) on PRs
+or assess a repository after 20 merges, at most once a week automatically.
+The watcher counts merges into the default branch. Scans need no model.
+[Cleanup and test retirement](docs/cleanup.md) require
+explicit approval and produce local patches for human review.
 
 ## Prerequisites
 
-Use Git, Python 3.12 or later and a local Docker engine for verification.
-See [workstation requirements](docs/reference.md#workstation-checks) for supported
-platforms, container limits and optional tools.
+Use Git, Python 3.12 or later and local Docker. [Verification environments](docs/reference.md#workstation-checks)
+include project commands, JSON examples and browser checks with the appropriate images.
+[Codex and Copilot](docs/github-delivery.md#issue-agents) can plan, implement or
+review issues. Plain Pi is a local reviewer pilot only. Live providers receive
+selected context and may incur costs. Replay requires the recorded environment.
 
 ## Install
 
 [Install from a checkout](docs/getting-started.md#1-install-and-prepare-the-check-image)
-or follow the [offline installation guide](docs/reference.md#offline-installation).
+or use a [released offline bundle](docs/reference.md#offline-installation).
+Check the release notes for features available in your version.
 
 <a id="quickstart"></a>
 
 ## Run the demo
 
-The [event processor walkthrough](examples/events/README.md) shows a failed
-first attempt, a successful repair and offline replay. It uses scripted
-proposals and needs no model credentials.
+With the CLI installed and Docker ready, follow the [scripted events walkthrough](examples/events/README.md).
+Watch the first attempt fail, inspect the repair and replay it offline.
+No model credentials are needed.
 
 ## Choose a workflow
 
-- [Prepare application dependencies](docs/managed-dependencies.md) or [check a final image](docs/final-image.md)
-- [Select coding agents and reviewers](docs/github-delivery.md#issue-agents) or [review a local change](docs/reference.md#standalone-review)
-- [Investigate a failure](docs/reference.md#troubleshooting) or [review recurring operational problems](docs/reference.md#evidence-driven-improvements)
-- [Understand the architecture](docs/architecture.md) or [compare worker performance](benchmarks/README.md)
-
-[Upgrades](docs/reference.md#upgrades-and-rollback) · [Changelog](CHANGELOG.md) · [Contributing](AGENTS.md) · [License](LICENSE)
+[Documentation and examples](docs/README.md) · [Contributing](AGENTS.md) · [Changelog](CHANGELOG.md) · [Apache 2.0 license](LICENSE)

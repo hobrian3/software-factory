@@ -21,6 +21,12 @@ factory run --demo --repo examples/events/.demo \
 
 Expect a pass after two attempts. The target stays unchanged. The first fixture accepts blank IDs and invalid payloads. The second validates events before deduplication. The scripted agent selects proposals by attempt number and ignores diagnostics.
 
+In the scripted run, four of six cases passed on the first attempt. The two
+invalid-input cases for IDs and fields failed. All six passed after repair
+and replay matched. Check the [actual assertions](acceptance/test_events.py)
+and the attempt results together. A passing total alone cannot tell you
+which invalid inputs were tried.
+
 - Replace `RUN_ID` with the printed ID. Use `factory inspect RUN_ID` to compare attempts and `factory diff RUN_ID` to read the patch.
 - Run `FACTORY_OFFLINE=1 factory replay RUN_ID` in the same shell. Keep the original Git history, images and [matching verification environment](../../docs/architecture.md#replay).
 - When finished with the examples, use `unset FACTORY_HOME` to return to normal state. This preserves the temporary evidence.
@@ -60,3 +66,32 @@ git -C examples/events/.demo apply --check "$FACTORY_HOME/$id/change.patch"
 ```
 
 The resumed report retains the failed attempt, then records six passed checks. The JSONL log retains the blocked transition. Unset `FACTORY_HOME` to return to the default queue.
+
+## Which event survived?
+
+Retain the first valid event for each ID. Consider two valid records with
+the same ID, carrying payloads A then B. Both a first-wins and a last-wins
+implementation pass `assert len(got) == 1`. Even a precise assertion can
+encode the wrong requirement.
+
+Run this separate [paired regression](../../tests/test_integrity.py) from a
+development checkout with [test prerequisites](../../AGENTS.md#development-checks)
+and the Python check image ready.
+
+```sh
+uv run --offline pytest -q tests/test_integrity.py::test_paired_assertions
+```
+
+| Candidate returns | Project assertion | Project result | Independent check expects A |
+| --- | --- | --- | --- |
+| B | Last record | Pass | Reject |
+| B | One record | Pass | Reject |
+| A | One record | Pass | Pass |
+| A | First record | Pass | Pass |
+
+Each assertion first fails on a base that keeps both records. A second
+independent case checks that different IDs survive in order. It passes on
+both variants, ruling out a fix that always truncates the list. The weak
+assertion still needs review even when the implementation is right.
+These two-row fixtures isolate selection and order. The [scripted delivery](#deduplication-and-recovery)
+above exercises validation and saves a patch you can replay.

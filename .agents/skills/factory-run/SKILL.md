@@ -17,3 +17,8 @@ factory run --repo "$TARGET_REPO" --task "$TASK_FILE" --verification "$PROFILE" 
 4. Compare HEAD and working state. Report the agent, baseline, attempts, checks, duration, state and available artifacts under `$FACTORY_HOME/$RUN_ID`. Redact private diagnostics. Stop before integration.
 
 For a configured working checkout, use `factory verify --repo . --json` without a coding agent. This snapshot does not authorize delivery. Pi is available only through a private issue reviewer binding. Never infer provider choice from the editor.
+
+When reporting results, distinguish planned tests, executed checks and gaps.
+Use the target's documentation templates and cite the verified revision and
+environment. Keep unverified behavior explicit. Never extrapolate performance,
+release availability or compatibility from another project or a single run.

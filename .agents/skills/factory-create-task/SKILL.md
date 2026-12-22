@@ -11,3 +11,9 @@ description: "Turn an engineering request into one software-factory task file wi
 4. Review the profile and tests separately. Check TOML syntax with Python 3.12+ and tomllib. Report syntax and schema checks separately. Never queue a run for validation.
 
 Return paths, coverage and unresolved assumptions.
+
+For public changes, name the affected reader, action and authoritative guide.
+Follow the target's approved templates. Plan the smallest tutorial, procedure,
+reference or explanation update in the same proposal. Map each risk to a
+scenario, expected result and planned check. Distinguish plans from executions.
+If the guide is outside scope, report its path and request authorization.

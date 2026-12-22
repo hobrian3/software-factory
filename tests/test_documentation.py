@@ -12,7 +12,7 @@ GUIDES = [
     path
     for pattern in (
         "*.md",
-        "docs/*.md",
+        "docs/**/*.md",
         "benchmarks/*.md",
         "scripts/offline/*.md",
         "examples/*/*.md",
