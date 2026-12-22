@@ -442,8 +442,8 @@ def watch(
     policy: Path | None = None,
     interval: int = typer.Option(60, min=1, max=3600),
 ):
-    """Poll in the foreground. Supply an operator policy for delivery."""
-    from .issue_delivery import cycle
+    """Poll in the foreground. Only a private policy can select agents and enable delivery."""
+    from .issue_delivery import Hold, cycle
 
     delay = interval
     while True:
@@ -460,6 +460,9 @@ def watch(
                 )
             )
             delay = interval
+        except Hold as exc:
+            typer.echo(str(exc), err=True)
+            delay = min(delay * 2, 3600)
         except (
             ValueError,
             subprocess.SubprocessError,
@@ -481,7 +484,7 @@ def run(
     repo: Path = Path("."),
     dry_run: bool = False,
 ):
-    """Run one approved intake cycle. Preview without claims using --dry-run."""
+    """Run one approved cycle. Use --dry-run to preview role agents and requested models without claims or provider calls."""
     from .issue_delivery import Hold, cycle
 
     try:
