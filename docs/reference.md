@@ -931,4 +931,104 @@ improvements list inspect analyze dismiss reopen confirm propose approve reprodu
 issues sync list draft watch run setup retry reconcile
 eval list run compare review
 bundle create inspect verify
+maintenance check assess status
 ```
+
+## Maintenance
+
+The mapped defaults below are checked against their Python declarations.
+`factory worker` resolves `@DEFAULT` from the state directory.
+
+| Interface | Default |
+| --- | --- |
+| `factory worker --out` | `@DEFAULT` |
+| `factory worker --jobs` | `1` |
+| `factory worker --per-repo` | `1` |
+| `Grant.jobs` | `1` |
+| `Grant.batch` | `2` |
+| `Grant.retries` | `1` |
+| `Grant.merge` | `false` |
+| `Grant.publish` | `false` |
+
+### Installation and opt-in
+
+Use a trusted installation outside the checkout. Review the repository's
+[policy](../.factory/maintenance.toml) at the approved base. A second application
+could commit this mapping in the same location.
+
+```toml
+version = 1
+exclude = ["vendor", "generated"]
+[[interfaces]]
+source = "app.py"
+symbol = "run"
+command = "demo run"
+guide = "Guide.md"
+```
+
+Map one top-level Python function per command. Use literal defaults and conventional
+long flags derived from parameter names. For a settings class, replace `command`
+with `settings = ["jobs"]` listing public fields. Add a backticked command name
+and one row per default using the table format above. Defaults are JSON literals
+or symbolic references such as `@DEFAULT`. To validate a partial TOML example
+against selected class keys and literal types, use a fence like ```toml Grant.
+Dynamic registration, aliases, custom converters, behavioral prose and unrelated
+languages need human review. Keep the existing public command index test.
+
+```sh
+factory maintenance check --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --json
+factory maintenance assess --repo . --revision "$HEAD_SHA" --json
+factory maintenance status --repo . --json
+```
+
+Install the [read-only CI example](../.github/maintenance.example.yml) in
+`.github/workflows` on an ephemeral runner with the audited CLI at the indicated
+absolute path. Protect the workflow through repository rules and run it from a
+trusted base. Include every PR regardless of author or label. Require an up-to-date
+head and rerun after a base advance. Check the recorded target and head, fetch full
+history if the merge base is unavailable. Manual assessment leaves watcher counters
+untouched. Keep results in private state, never attach raw reports to public PRs.
+
+For managed GitHub delivery, add the digest below as a quoted top-level
+`maintenance_sha256` in the private issue policy. Include each approved source
+and its exact existing guide in `allowed_paths`. A mapping grants no write rights.
+Finish outstanding work under its original grant before changing policy.
+
+```sh
+git show "$BASE_SHA:.factory/maintenance.toml" | sha256sum
+factory issues watch --repo . --policy "$policy" --interval 60
+```
+
+The planner sees the mapping. Factory reserves mapped guides for selected
+sources, including potential internal changes, so tasks sharing a guide wait.
+The implementer updates relevant prose and examples or explains an internal
+change. Inspect the documentation decision and reviewer evidence with
+`factory inspect RUN_ID`. An unchanged public surface can still need prose review.
+Report mode adds no rejection. Only after local qualification, optionally set
+`enforce = ["DOC_DEFAULT"]` above the mapping tables and renew the digest.
+A selected violation fails the candidate, missing required evidence holds it.
+Other selectable rules are DOC_GUIDE, DOC_CONFIG, DOC_COMMAND, DOC_OPTION and
+DOC_LINK. Branch counts, complexity over ten and nesting over four stay advisory.
+Only byte-identical unique moves retain complexity history. Edited moves can
+look like new functions. List generated and vendor paths explicitly in exclude.
+Check output for omitted files, gaps and inherited debt. Exit 1 indicates
+enforced violations, 2 unavailable required inputs. Report-only gaps appear
+as unverified in JSON.
+
+### Watcher recovery
+
+The first complete watch poll checkpoints existing merged PR IDs. Each cycle
+reconciles all default-branch merges, including unlabeled and rebased PRs.
+One assessment becomes due after 20 new IDs and waits until seven days after
+the previous successful automatic assessment. Additional IDs join that batch.
+Use one runner and private state home per target. Separate homes cannot coordinate.
+Manual scans never satisfy the automatic checkpoint.
+
+If status shows incomplete_history, check read permissions, pagination and
+target identity. The limit is ten pages of 100 merged PRs. The approved pinned commit
+is fetched by enabled delivery before assessment. For a read-only watcher,
+the checkout must already contain it. A failed scan
+keeps its pending IDs. After three interrupted or failed attempts, fix the cause
+and run `factory maintenance status --repo . --retry` to allow another attempt.
+To roll back, stop the watcher, reconcile pending deliveries under the original
+grant, remove the digest for new work and disable the CI example. Preserve state.

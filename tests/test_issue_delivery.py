@@ -174,10 +174,25 @@ class Remote:
     ]
     + [
         pytest.param(case, ("codex", "copilot", "copilot"), id=case)
-        for case in ("provider-error", "reject", "missing-role", "wrong-review")
+        for case in (
+            "provider-error",
+            "reject",
+            "missing-role",
+            "wrong-review",
+            "guide",
+            "unapproved",
+        )
     ],
 )
 def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss, agents):
+    extra = {}
+    paths = ["processor.py"]
+    if loss in ("guide", "unapproved"):
+        from test_maintenance import configure
+
+        extra["maintenance_sha256"] = configure(repo)
+        if loss == "guide":
+            paths.append("Guide.md")
     original = git(repo, "rev-parse", "HEAD")
     git(repo, "remote", "add", "origin", "https://github.com/sample/project")
     remote = Remote(shutil.copytree(repo, tmp_path / "remote"))
@@ -230,7 +245,8 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss, agents
             for k, v in dict(
                 **setup,
                 verification=str(profile),
-                allowed_paths=["processor.py"],
+                allowed_paths=paths,
+                **extra,
                 acceptance_criteria=["Return the requested value"],
                 maintainers=["maintainer"],
                 execute=True,
@@ -276,7 +292,22 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss, agents
                 summary="Fix",
                 files=[dict(path="processor.py", content=f"print({next(answers)})\n")],
             )
+            if loss == "guide":
+                assert "Guide.md" in prompt
+                value["files"] = [
+                    dict(
+                        path="processor.py",
+                        content="def run(limit=2): pass\n"
+                        + value["files"][0]["content"],
+                    ),
+                    dict(
+                        path="Guide.md",
+                        content="`demo run`\n| `demo run --limit` | `2` |\n",
+                    ),
+                ]
         else:
+            if loss == "guide":
+                assert "mapped guide" in prompt
             value = dict(
                 schema_version=1,
                 verdict="insufficient_evidence" if loss == "reject" else "passed",
@@ -350,6 +381,10 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss, agents
         return json.loads(factory("issues", "list", "--repo", repo))[-1]
 
     first = current()
+    if loss == "unapproved":
+        assert "Authorize mapped guide Guide.md" in first["reason"]
+        assert not first["run"] and len(calls) == 1 and not remote.pulls
+        return
     if loss in ("provider-error", "reject"):
         factory(*cmd)
         assert first["phase"] == current()["phase"] == "failed"
@@ -387,6 +422,11 @@ def test_issue_cycle(factory, repo, example, tmp_path, monkeypatch, loss, agents
     factory(*cmd)
     assert first["revision"] == current()["revision"]
     assert len(remote.pulls) == 1 and current()["run"] == first["run"]
+    if loss == "guide":
+        assert len(calls) == 4
+        assert saved["attempts"][-1]["maintenance"]["documentation"] == "updated"
+        assert json.loads(factory("replay", first["run"]))["matches"]
+        return
     if loss == "pulls":
         assert first["phase"] == "publication_uncertain"
         factory(*cmd)
@@ -581,8 +621,20 @@ def test_parallel_local_review(factory, repo, tmp_path, monkeypatch, pi_endpoint
     parallel_issues(factory, repo, tmp_path, monkeypatch, True, local=pi_endpoint)
 
 
+@pytest.mark.docker
+def test_parallel_guides(factory, repo, tmp_path, monkeypatch):
+    parallel_issues(factory, repo, tmp_path, monkeypatch, False, guides=True)
+
+
 def parallel_issues(
-    factory, repo, tmp_path, monkeypatch, integrity, drop=False, local=None
+    factory,
+    repo,
+    tmp_path,
+    monkeypatch,
+    integrity,
+    drop=False,
+    local=None,
+    guides=False,
 ):
     import os
     import sys
@@ -592,6 +644,25 @@ def parallel_issues(
     (repo / "processor.py").write_text(
         "import left,right\nprint(left.value+right.value)\n"
     )
+    if guides:
+        import hashlib
+
+        (repo / "extra.py").write_text("value=0\n")
+        (repo / "processor.py").write_text(
+            "import left,right,extra\nprint(left.value+right.value+extra.value)\n"
+        )
+        mapping = repo / ".factory/maintenance.toml"
+        mapping.parent.mkdir(exist_ok=True)
+        mapping.write_text(
+            "version=1\n"
+            + "".join(
+                f'[[interfaces]]\nsource="{name}.py"\nsymbol="Options"\nsettings=["value"]\nguide="Guide.md"\n'
+                for name in ("left", "extra")
+            )
+        )
+        for name in ("left", "extra"):
+            (repo / f"{name}.py").write_text("class Options:\n value:int=0\nvalue=0\n")
+        (repo / "Guide.md").write_text("| `Options.value` | `0` |\n")
     if integrity:
         (repo / "test_contract.py").write_text(
             "import left,right\ndef test_independent(): assert left.value+right.value<=1\n"
@@ -617,10 +688,24 @@ def parallel_issues(
     remote.green = True
     issues = [
         dict(remote.issue, number=i, id=80 + i, node_id=f"I_{80 + i}", title=name)
-        for i, name in enumerate(["left", "right", "left"], 1)
+        for i, name in enumerate(["left", "right", "extra" if guides else "left"], 1)
     ]
 
     def api(endpoint, payload=None, **options):
+        if endpoint == "graphql" and "states:[MERGED]" in payload["query"]:
+            return dict(
+                data=dict(
+                    repository=dict(
+                        databaseId=99,
+                        defaultBranchRef=dict(
+                            name="trunk", target=dict(oid=remote.base)
+                        ),
+                        pullRequests=dict(
+                            totalCount=0, nodes=[], pageInfo=dict(hasNextPage=False)
+                        ),
+                    )
+                )
+            )
         if "/issues?" in endpoint:
             return issues
         if endpoint == "graphql" and "lastEditedAt" in payload["query"]:
@@ -674,6 +759,8 @@ elif schema["title"]=="Proposal":
             raise TimeoutError("barrier")
         time.sleep(.05)
     value=dict(summary="component",files=[dict(path=path,content="value=1\n")])
+    if "Guide.md" in task["allowed_paths"]:
+        value["files"]=[dict(path=path,content="class Options:\n value:int=0\nvalue=1\n")]
 else:
     value=dict(schema_version=1,verdict="passed",summary="Checked",findings=[])
 if agent=="copilot":
@@ -710,6 +797,11 @@ else:
         jobs=2,
         batch=3,
     )
+    if guides:
+        config.update(
+            maintenance_sha256=hashlib.sha256(mapping.read_bytes()).hexdigest()
+        )
+        config["allowed_paths"].extend(["extra.py", "Guide.md"])
     policy.write_text("".join(f"{k} = {json.dumps(v)}\n" for k, v in config.items()))
     with policy.open("a") as stream:
         stream.write("""
@@ -900,7 +992,12 @@ check="unit"
     for row in listed:
         assert json.loads(factory("replay", row["run"]))["matches"]
     assert calls == (tmp_path / "calls").read_text().splitlines()
-    assert len({r["candidate_sha256"] for r in reports}) == 2
+    assert len({r["candidate_sha256"] for r in reports}) == (3 if guides else 2)
+    if guides:
+        assert all(
+            r["attempts"][0]["maintenance"]["documentation"] == "unaffected"
+            for r in reports
+        )
     assert json.loads(factory("inspect", unrelated.path.name))["status"] == "queued"
     assert git(repo, "rev-parse", "HEAD") == original and not git(
         repo, "status", "--porcelain"

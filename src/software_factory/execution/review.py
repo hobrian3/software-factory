@@ -96,6 +96,13 @@ def prepare(run: Run, *, standalone: bool):
             ],
             "challenge": "Map each new or changed assertion in the diff to an approved requirement. Identify plausible wrong implementations that pass and material missing edge cases. Cite concrete evidence. Report ambiguous expectations as insufficient evidence. Flags alone prove no defect.",
         }
+    if doc := m["original"].get("maintenance"):
+        summary["maintenance"] = dict(
+            documentation=doc["documentation"],
+            guides=doc["guides"],
+            reason=doc["reason"],
+            challenge="Check changed public behavior, examples and defaults against the mapped guide. Cite concrete discrepancies.",
+        )
     return ReviewInput(
         task=task,
         base_commit=m["base_commit"],
@@ -105,7 +112,7 @@ def prepare(run: Run, *, standalone: bool):
         candidate=candidate,
         verification={"status": "passed", "exit_code": 0, **summary}
         if "harness" in m
-        else m["original"],
+        else {**m["original"], **summary},
     )
 
 

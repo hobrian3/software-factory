@@ -184,3 +184,18 @@ Factory fetches an exact base into a private repository and retains old commit r
 ### Portable agent roles
 
 Issue plans, implementation proposals and reviews use separate capability maps. The scheduler owns budgets and workspaces. Approval pins the entire role selection. The optional [plain Pi reviewer](reference.md#local-issue-review-with-pi) has a private runtime binding and no publication capability. Editor integrations can invoke verification without entering this pipeline.
+
+## Repository maintenance
+
+[Maintenance](reference.md#maintenance) reads Git objects with the base mapping.
+The bounded Python and Markdown analyzer runs in an isolated interpreter with
+no project imports. It compares the unique merge base and head or the pinned
+delivery base and reconstructed index. Each evaluated attempt records the
+policy digest, rule version, identities and findings for review and offline replay.
+Independent acceptance, scope, budgets and publication permissions remain separate.
+
+Private SQLite tables store repository reports, merge IDs and the automatic
+checkpoint separately from Factory improvement observations. A per-target file
+lock covers history reconciliation and analysis. No write transaction spans
+GitHub or parsing. Commit the scan result, exact covered IDs and timestamp
+together. Incomplete history or analysis cannot advance the checkpoint.

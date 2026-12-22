@@ -23,6 +23,7 @@ from . import (
     github,
     improvements,
     issue_intake,
+    maintenance,
     observations,
     updates,
 )
@@ -58,6 +59,7 @@ app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
 app.add_typer(improvements.app, name="improvements")
 app.add_typer(issue_intake.app, name="issues")
+app.add_typer(maintenance.app, name="maintenance")
 app.command()(updates.update)
 evaluations = typer.Typer(
     help="Measure review quality against isolated reference cases."
@@ -86,7 +88,8 @@ def factory(ctx: typer.Context):
     if ctx.invoked_subcommand not in ("update", "prepare", "doctor", "verify"):
         protect(
             ctx,
-            notify=ctx.invoked_subcommand not in ("draft", "improvements", "issues"),
+            notify=ctx.invoked_subcommand
+            not in ("draft", "improvements", "issues", "maintenance"),
         )
 
 

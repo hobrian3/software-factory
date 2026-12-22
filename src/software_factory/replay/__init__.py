@@ -129,6 +129,21 @@ def recorded_manifest(run: Run, *, running=False):
             and report.get("execution_type") != "verification"
         ):
             validate_integrity(run, manifest, spec)
+    evidence = manifest["original"].get("maintenance")
+    if evidence or report.get("maintenance_selection"):
+        if (
+            not evidence
+            or report.get("maintenance_selection")
+            != [evidence["repository"], evidence["policy"]]
+            or evidence["base"] != manifest["base_commit"]
+            or evidence != report["attempts"][-1].get("maintenance")
+            or (
+                manifest["original"]["status"] == "passed"
+                and evidence["required"]
+                and evidence["status"] != "reported"
+            )
+        ):
+            raise ValueError("Maintenance evidence mismatch")
     return manifest
 
 
@@ -254,6 +269,14 @@ def compatible(previous, current):
         ("0.11.2", "0.14.0"),
         ("0.12.0", "0.14.0"),
         ("0.13.0", "0.14.0"),
+        ("0.9.2", "0.15.0"),
+        ("0.10.0", "0.15.0"),
+        ("0.11.0", "0.15.0"),
+        ("0.11.1", "0.15.0"),
+        ("0.11.2", "0.15.0"),
+        ("0.12.0", "0.15.0"),
+        ("0.13.0", "0.15.0"),
+        ("0.14.0", "0.15.0"),
         ("0.6.1", "0.7.0"),
         ("0.6.1", "0.8.0"),
         ("0.7.0", "0.8.0"),
@@ -404,6 +427,17 @@ def verify_snapshot(candidate, snapshot, run, manifest, *, replay=False):
             image,
             **({"replay": True} if replay and isinstance(spec, Harness) else {}),
         )
+        if evidence := manifest["original"].get("maintenance"):
+            from .. import maintenance
+
+            if snapshot != manifest:
+                raise ValueError("Maintenance requires the pinned snapshot")
+            maintenance.candidate(
+                root,
+                manifest["base_commit"],
+                [evidence["repository"], evidence["policy"]],
+                result,
+            )
         if isinstance(spec, Harness) and result.get("browser") != meta["browser"]:
             raise ValueError("Browser environment mismatch")
 

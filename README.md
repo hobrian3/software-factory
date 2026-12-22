@@ -1,6 +1,8 @@
 # Software Factory
 
 Use [model-free verification](docs/reference.md#portable-verification) from any editor. Optional [Pi review](docs/reference.md#local-issue-review-with-pi) stays local.
+Use optional [repository maintenance](docs/reference.md#maintenance) to check mapped defaults, guides and complexity changes.
+
 
 Software Factory is a local CLI for checking a Git change before you accept it. It runs checks in a disposable checkout and keeps the patch, results and inputs together so you can reproduce a failure later.
 

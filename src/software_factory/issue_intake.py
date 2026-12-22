@@ -455,6 +455,7 @@ def watch(
                     else cycle(
                         repo,
                         policy,
+                        watch=True,
                         installation_lock=ctx.meta.get("installation_lock"),
                     )
                 )
