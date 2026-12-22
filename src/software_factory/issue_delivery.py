@@ -66,6 +66,7 @@ class Grant(Model):
     verification: Text
     allowed_paths: list[Text]
     acceptance_criteria: list[Text]
+    maintenance_review: str | None = None
     maintenance_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     maintainers: list[Text] = []
     approvals: dict[str, str] = {}
@@ -472,10 +473,19 @@ def enqueue(db, out, root, p, d, task, profile, files, proposal, *, guard=None):
     )
     paths = list(proposal.paths)
     description = proposal.summary
+    context = list(task.context)
     if p.maintenance_sha256:
         from .maintenance import approved
 
         config = approved(root, d["base"], p.maintenance_sha256)
+        for boundary in config.boundaries:
+            if boundary.source in paths:
+                require(
+                    boundary.decision in task.allowed_paths
+                    and boundary.decision not in paths,
+                    "Authorize the architecture decision as read-only context",
+                )
+                context.append(boundary.decision)
         for item in config.interfaces:
             if item.source in paths:
                 require(
@@ -490,6 +500,7 @@ def enqueue(db, out, root, p, d, task, profile, files, proposal, *, guard=None):
             id=f"issue-{d['issue']}",
             title=f"Issue {d['number']}",
             description=description,
+            context=context,
             allowed_paths=paths,
         )
     )
@@ -834,7 +845,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
     repo = repo.resolve()
     out = observations.home().resolve()
     path = path.absolute()
-    p, *_ = load(repo, path, out)
+    p, initial_signature, *_ = load(repo, path, out)
     require(not updates.offline(), "Online eligibility required")
     prefix = (p.host, p.repository_id)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -865,7 +876,16 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
 
             from .maintenance.schedule import poll
 
-            print("Maintenance", poll(repo, p, base), file=sys.stderr)
+            print(
+                "Maintenance",
+                poll(
+                    repo,
+                    p,
+                    base,
+                    valid=lambda: load(repo, path, out)[1] == initial_signature,
+                ),
+                file=sys.stderr,
+            )
         if dry or not p.execute:
             for item in items:
                 roles = resolve(p, item["issue_id"])

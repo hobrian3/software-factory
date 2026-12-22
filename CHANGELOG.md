@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.16.0 — Continuous repository maintenance
+
+- Run host CI checks before image builds. Reuse successful image lookups within one verification resolution.
+
+- Inspect maintenance history, review pinned releases and propose scoped link repairs. [Release notes](.github/releases/v0.16.0.md)
+
 ## v0.15.1 — Verified examples and documentation
 
 - Explain independent acceptance with a shipping boundary, organize the [working examples](examples/README.md) and update the packaged task and review guidance. [Release notes](.github/releases/v0.15.1.md)

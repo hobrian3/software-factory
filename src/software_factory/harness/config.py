@@ -350,9 +350,13 @@ def pin(run, spec):
 
 
 def resolve(spec, ids):
+    resolved = {}
     for name, runtime in spec.runtimes().items():
         try:
-            identity = image_id(ids.get(name, runtime.image))
+            reference = ids.get(name, runtime.image)
+            if reference not in resolved:
+                resolved[reference] = image_id(reference)
+            identity = resolved[reference]
         except (subprocess.SubprocessError, FileNotFoundError) as exc:
             raise RuntimeError(
                 f"Missing Docker image for {name}: {runtime.image}"

@@ -464,7 +464,7 @@ def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
     profile = external / "discovery-check.toml"
     profile.write_text(
         profile.read_text().replace(
-            "software-factory-self:0.15.1", "software-factory-python:local"
+            "software-factory-self:0.16.0", "software-factory-python:local"
         )
     )
     factory(*cmd, "propose", key)
@@ -519,3 +519,58 @@ def test_factory_improvement_scripted_endpoint(factory, tmp_path, monkeypatch):
     assert json.loads(factory(*cmd, "inspect", key))["status"] == "resolved"
     observations.event("onboarding", "unsupported", repo, out=out)
     assert json.loads(factory(*cmd, "inspect", key))["status"] == "reopened"
+
+
+def test_approved_design_review(factory, remote, tmp_path, example, monkeypatch):
+    from hashlib import sha256
+
+    from test_maintenance import commit
+
+    from software_factory.maintenance.architecture import SECTIONS
+
+    repo = remote.repo
+    record = "".join("## " + s + "\nKeep first valid event.\n" for s in SECTIONS)
+    (repo / "decision.md").write_text(record)
+    (repo / ".factory").mkdir(exist_ok=True)
+    policy = f'''version=1
+enforce=["ARCH_IMPORT","ARCH_DESIGN"]
+[[boundaries]]
+source="processor.py"
+decision="decision.md"
+sha256="{sha256(record.encode()).hexdigest()}"
+forbidden=["vendor.agent"]
+'''
+    (repo / ".factory/maintenance.toml").write_text(policy)
+    commit(repo)
+    args = remote.args.copy()
+    task = tmp_path / "task.toml"
+    task.write_text((example / "task.toml").read_text() + '\ncontext=["decision.md"]\n')
+    args[args.index("--task") + 1] = task
+    calls = []
+
+    def review(self, request, timeout):
+        assert (
+            request.original["decision.md"] == record and "processor.py" in request.diff
+        )
+        assert (
+            request.verification["architecture"]["conformance"]
+            == "static_checks_passed"
+        )
+        assert (
+            request.verification["untrusted_design_proposal"]
+            == "Validate before deduplication"
+        )
+        calls.append(1)
+        return b'{"schema_version":1,"verdict":"passed","summary":"Scoped acceptance","findings":[]}'
+
+    monkeypatch.setattr(CodexReviewer, "review", review)
+    run = factory(
+        *args,
+        "--verification",
+        example / "verification.toml",
+        "--maintenance-sha256",
+        sha256(policy.encode()).hexdigest(),
+        "--no-draft-pr",
+    ).split()[1]
+    assert json.loads(factory("inspect", run))["status"] == "passed"
+    assert calls == [1] and remote.calls == []

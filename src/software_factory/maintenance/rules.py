@@ -13,10 +13,22 @@ from pydantic import Field, model_validator
 
 from ..models import Model, Text
 from ..workspace import git
+from . import architecture, signals
 
 CONFIG = ".factory/maintenance.toml"
-VERSION = 1
+VERSION = 2
 ACTIONS = {
+    "ARCH_DESIGN": "Restore the approved decision and required evidence sections. Supersede decisions separately.",
+    "ARCH_IMPORT": "Remove the forbidden static dependency or request a separate boundary decision.",
+    "EXIT_ONLY": "Assert the exact rejection reason. An unrelated prerequisite failure may return the same code.",
+    "SETUP_UNUSED": "Unused test argument. Check fixture side effects before changing setup.",
+    "PRIVATE_ARGUMENT": "Check contracts and dynamic callers before removing an unused private argument.",
+    "REPEATED_SETUP": "Repeated call with unread result. Verify side effects and recovery coverage.",
+    "SHARED_SETUP": "Compare identical setup and preserve distinct return contracts.",
+    "HELPER_COPY": "Same helper syntax. Compare scope, dependencies and side effects.",
+    "INSTALL_PIN": "Compare the asserted release with current metadata. Preserve historical tests.",
+    "DOC_INSTALL": "Reconcile current installer names, versions and architectures against approved assets.",
+    "TEST_COPY_CROSS": "Compare module imports, autouse fixtures, globals and side effects. Equal syntax cannot establish redundancy.",
     "TEST_COPY": "Compare inputs, side effects and assertions before proposing retirement.",
     "DUPLICATE_PROSE": "Keep one authoritative paragraph after checking links.",
     "PRIVATE_SYMBOL": "Investigate dynamic callers and exports before removal.",
@@ -60,6 +72,8 @@ class Interface(Model):
 
 
 class Policy(Model):
+    boundaries: list[architecture.Boundary] = Field(default_factory=list, max_length=32)
+    release: signals.Release | None = None
     suggestions: bool = False
     version: int = Field(ge=1, le=1)
     interfaces: list[Interface] = Field(default_factory=list, max_length=32)
@@ -70,13 +84,18 @@ class Policy(Model):
     def approved(self):
         if set(self.enforce) - {
             "DOC_LINK",
+            "DOC_INSTALL",
+            "ARCH_IMPORT",
+            "ARCH_DESIGN",
             "DOC_DEFAULT",
             "DOC_OPTION",
             "DOC_CONFIG",
             "DOC_GUIDE",
             "DOC_COMMAND",
         }:
-            raise ValueError("Only deterministic documentation rules can be required")
+            raise ValueError(
+                "Only deterministic documentation or architecture rules can be required"
+            )
         return self
 
 
@@ -232,19 +251,23 @@ def surface(mapping, node):
     }
 
 
-def analyze(files, gaps, config):
+def analyze(files, gaps, config, version=VERSION):
     issues = {}
     functions = {}
     trees = {}
     facts = {}
     anchors = {}
+    helpers = {}
+    bodies = {}
 
     def finding(rule, path, line, symbol, **values):
         key = (rule, path, symbol)
         if not symbol.isprintable() or len(symbol) > 180:
             gaps.add("unsupported_reference")
             return
-        if len(issues) >= 200:
+        if rule == "ARCH_IMPORT":
+            values["after"] = issues[key]["after"] + 1 if key in issues else 1
+        if len(issues) >= (200 if version == 1 else 2000):
             gaps.add("finding_limit")
             return
         issues[key] = dict(
@@ -257,6 +280,14 @@ def analyze(files, gaps, config):
             **values,
         )
 
+    if config.boundaries:
+        architecture.check(files, config.boundaries, finding, gaps)
+    elif set(config.enforce) & {"ARCH_IMPORT", "ARCH_DESIGN"}:
+        gaps.add("missing_architecture_policy")
+    if "DOC_INSTALL" in config.enforce and not config.release:
+        gaps.add("missing_release_metadata")
+    if config.release:
+        signals.installation(files, config.release, gaps, finding)
     if config.suggestions:
         from collections import Counter
 
@@ -291,6 +322,8 @@ def analyze(files, gaps, config):
             continue
         trees[path] = {n.name: n for n in tree.body if hasattr(n, "name")}
         if config.suggestions:
+            if version >= 2:
+                signals.investigate(tree, path, helpers, config.release, finding)
             seen = {}
             for node in tree.body:
                 if isinstance(node, ast.FunctionDef) and not node.decorator_list:
@@ -305,6 +338,30 @@ def analyze(files, gaps, config):
                                 retained=seen[shape],
                                 after=hashlib.sha256(shape.encode()).hexdigest(),
                             )
+                        if (
+                            version >= 2
+                            and shape not in seen
+                            and not (
+                                node.args.posonlyargs
+                                or node.args.kwonlyargs
+                                or node.args.vararg
+                                or node.args.kwarg
+                            )
+                        ):
+                            key = hashlib.sha256(shape.encode()).hexdigest()
+                            if key in bodies:
+                                finding(
+                                    "TEST_COPY_CROSS",
+                                    path,
+                                    node.lineno,
+                                    node.name,
+                                    retained=bodies[key],
+                                    after=key,
+                                )
+                            elif len(bodies) < 10000:
+                                bodies[key] = f"{path}:{node.lineno} {node.name}"
+                            else:
+                                gaps.add("test_index_limit")
                         seen.setdefault(shape, node.name)
                     elif (
                         node.name.startswith("_")
@@ -426,7 +483,7 @@ def analyze(files, gaps, config):
     return issues, functions, facts
 
 
-def compare(repo, owner, base, head, config, digest):
+def compare(repo, owner, base, head, config, digest, version=VERSION):
     # Bound parsing of untrusted source, including deeply nested trees.
     proc = subprocess.run(
         [
@@ -436,7 +493,7 @@ def compare(repo, owner, base, head, config, digest):
             "from software_factory.maintenance.rules import analyze_input; analyze_input()",
         ],
         input=json.dumps(
-            [str(repo), owner, base, head, config.model_dump(), digest]
+            [str(repo), owner, base, head, config.model_dump(), digest, version]
         ).encode(),
         capture_output=True,
         timeout=20,
@@ -452,23 +509,31 @@ def analyze_input():
     resource.setrlimit(resource.RLIMIT_CPU, (12, 12))
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_AS, (512 * 1024**2, 512 * 1024**2))
-    root, owner, base, head, config, digest = json.load(sys.stdin)
+    root, owner, base, head, config, digest, version = json.load(sys.stdin)
     json.dump(
-        evaluate(Path(root), owner, base, head, Policy.model_validate(config), digest),
+        evaluate(
+            Path(root),
+            owner,
+            base,
+            head,
+            Policy.model_validate(config),
+            digest,
+            version,
+        ),
         sys.stdout,
     )
 
 
-def evaluate(repo, owner, base, head, config, digest):
+def evaluate(repo, owner, base, head, config, digest, version=VERSION):
     after, gaps, excluded = snapshot(repo, head, config)
-    current, _, surface_after = analyze(after, gaps, config)
+    current, _, surface_after = analyze(after, gaps, config, version)
     old = {}
     scores = {}
     guides = set()
     changed_keys = set()
     if base:
         before, prior_gaps, _ = snapshot(repo, base, config)
-        old, scores, surface_before = analyze(before, prior_gaps, config)
+        old, scores, surface_before = analyze(before, prior_gaps, config, version)
         gaps.update(prior_gaps)
         # Preserve identity only for unambiguous byte-identical moves.
         for path in before.keys() - after.keys():
@@ -508,6 +573,14 @@ def evaluate(repo, owner, base, head, config, digest):
         )
         if f["rule"] == "DOC_DEFAULT" and key[1:] in changed_keys and key in old:
             change = "worsened"
+        if (
+            f["rule"] in ("DOC_INSTALL", "ARCH_DESIGN")
+            and key in old
+            and f["after"] != old[key]["after"]
+        ):
+            change = "worsened"
+        if f["rule"] == "ARCH_IMPORT" and key in old and f["after"] > old[key]["after"]:
+            change = "worsened"
         if base and f["rule"] == "PY_BRANCH":
             previous = scores.get(key[1:], dict(complexity=0, nesting=0, branches=0))
             f["before"] = previous
@@ -517,6 +590,31 @@ def evaluate(repo, owner, base, head, config, digest):
     if not gaps:
         for key in sorted(old.keys() - current.keys()):
             findings.append(dict(old[key], change="resolved"))
+    for f in findings:
+        if version == 1:
+            continue
+        f["source"] = "deterministic"
+        rule = f["rule"]
+        f.update(
+            recommendation="keep"
+            if f["change"] == "resolved"
+            else "prune"
+            if rule == "DUPLICATE_PROSE"
+            else "refactor"
+            if rule.startswith(("DOC_", "ARCH_")) or rule == "PY_BRANCH"
+            else "keep",
+            requirement=None,
+            risk="Behavioral equivalence and affected requirements need independent evidence.",
+            cause=rule,
+            evidence=f"{f['path']}:{f['line']} {f['symbol']}",
+        )
+
+        if f["rule"] in config.enforce and f["change"] in (
+            "introduced",
+            "worsened",
+            "present",
+        ):
+            f["severity"] = "critical"
     new = [f for f in findings if f["change"] in ("introduced", "worsened", "present")]
     stale = any(f["rule"].startswith("DOC_") for f in new)
     documentation = (
@@ -530,8 +628,26 @@ def evaluate(repo, owner, base, head, config, digest):
     )
     blocked = any(f["rule"] in config.enforce for f in new)
     status = "unverified" if gaps else "failed" if blocked else "reported"
+    impact = {}
+    if version >= 2 and config.boundaries:
+        relevant = [
+            b
+            for b in config.boundaries
+            if not base
+            or any(before.get(p) != after.get(p) for p in (b.source, b.decision))
+        ]
+        impact["architecture"] = dict(
+            affected=[b.source for b in relevant],
+            decisions=sorted({b.decision for b in relevant}),
+            conformance="unverified"
+            if gaps
+            else "contradiction"
+            if any(f["rule"].startswith("ARCH_") for f in current.values())
+            else "static_checks_passed",
+        )
     return dict(
-        version=VERSION,
+        **impact,
+        version=version,
         repository=owner,
         base=base,
         head=head,

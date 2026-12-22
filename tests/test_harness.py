@@ -964,3 +964,31 @@ command=["python","--version"]
     command = shlex.split(report["rerun"])
     assert command == ["factory", "replay", report["run_id"], *args]
     assert json.loads(factory(*command[1:]))["matches"]
+
+
+def test_per_resolution_image_identity(monkeypatch):
+    from types import SimpleNamespace
+
+    from software_factory.harness import config
+
+    def spec():
+        return SimpleNamespace(
+            runtimes=lambda: {k: SimpleNamespace(image="shared") for k in "abcd"}
+        )
+
+    calls = []
+
+    def resolve(reference):
+        calls.append(reference)
+        return "immutable"
+
+    monkeypatch.setattr(config, "image_id", resolve)
+    ids = {}
+    config.resolve(spec(), ids)
+    assert calls == ["shared"] and ids == dict.fromkeys("abcd", "immutable")
+    config.resolve(spec(), ids)
+    assert calls == ["shared", "immutable"]
+    ids["c"] = "stale"
+    with pytest.raises(ValueError, match="Runtime image mismatch"):
+        config.resolve(spec(), ids)
+    assert calls[-2:] == ["immutable", "stale"]

@@ -299,6 +299,13 @@ def guide(plan, text):
     return result
 
 
+def protect_decisions(config, path):
+    require(
+        all(path not in (b.decision, b.source) for b in config.boundaries),
+        "Use a separate reviewed architecture task for mapped components and decisions",
+    )
+
+
 def derive(repo, base, plan):
     path = plan.path
     require(
@@ -325,6 +332,7 @@ def derive(repo, base, plan):
     )
     blob = row.split()[2].split(b"\t")[0].decode()
     config, digest = rules.policy(repo, base)
+    protect_decisions(config, path)
     require(
         not plan.symbol or plan.operation not in ("guide", "retire"),
         "Incompatible symbol",

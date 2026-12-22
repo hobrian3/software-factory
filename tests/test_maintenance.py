@@ -336,3 +336,29 @@ def test_new_nesting_is_separate_from_inherited_debt(repo):
     assert change["change"] == "introduced" and change["severity"] == "advisory"
     assert change["before"] == dict(complexity=1, nesting=0, branches=0)
     assert change["after"] == dict(complexity=11, nesting=5, branches=5)
+
+
+def test_cross_module_evidence(repo, factory):
+    (repo / ".factory").mkdir(exist_ok=True)
+    (repo / rules.CONFIG).write_text("version=1\nsuggestions=true")
+    for file, amount in [("one", 50), ("two", 50), ("boundary", 49)]:
+        (repo / f"test_{file}.py").write_text(
+            f"from {file} import fee\n\ndef test_fee():\n    assert fee({amount}) == 0\n"
+        )
+    rev = commit(repo)
+    report = json.loads(
+        factory("maintenance", "assess", "--repo", repo, "--revision", rev, "--json")
+    )
+    copies = [x for x in report["findings"] if x["rule"] == "TEST_COPY_CROSS"]
+    assert len(copies) == 1 and "test_one.py:3" in copies[0]["retained"]
+    assert copies[0]["path"] == "test_two.py" and copies[0]["recommendation"] == "keep"
+    args = ["maintenance", "status", "--repo", repo, "--json"]
+    state = json.loads(factory(*args))
+    assert (
+        state["checkout_policy"] == report["policy"]
+        and state["last_complete_poll"] is None
+    )
+    saved = json.loads(factory(*args, "--scan", report["scan_id"]))
+    assert saved["findings"] == report["findings"] and saved["total"] == len(
+        report["findings"]
+    )

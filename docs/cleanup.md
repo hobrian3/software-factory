@@ -155,8 +155,7 @@ Investigate plugin registration, external callers, dynamic use, inbound links,
 version support and examples before approval. Fenced or indented examples
 need manual editing. Static analysis cannot prove
 semantic equivalence. Keep historical decisions and migrations. Never treat
-an empty file as deletion. The local harness cannot export portable bundles or
-authorize GitHub publication. Human review and separate integration are mandatory.
+an empty file as deletion. Portable cleanup bundles remain unsupported. Only an [approved link repair](#repair-one-moved-link) can use the separate draft command. Human review and separate integration are mandatory.
 
 ## Stop or resolve a request
 
@@ -172,3 +171,47 @@ After human integration,
 `factory maintenance cleanup resolve ID` requires the exact reviewed tree on
 the approved local branch, structural reassessment and successful offline replay.
 A closed PR, passing worker or proposed patch alone never changes the baseline.
+
+## Repair one moved link
+
+Use this opt-in pilot for one broken Markdown link after an exact rename in
+the latest single-parent commit. Both targets must be unique regular files
+with the same blob. Use a simple relative path below the guide directory.
+Anchors, parent traversal, ambiguous copies and edited moves require inspection.
+Run an assessment on the integrated branch. Read the DOC_LINK finding ID
+and repository identity from status. Create a private mode 600 plan outside
+the checkout, using the actual branch and guide.
+
+```toml repair
+repository = "replace-with-status-repository"
+branch = "main"
+operation = "repair_link"
+path = "Guide.md"
+limit = 1
+```
+
+Use the same external verification profile and reviewer fixtures as above.
+
+```sh
+proposal=$(factory maintenance cleanup repair-link "$finding" --repo . \
+  --plan "$private/move.toml" --verification "$private/verification.toml" \
+  --reviewer scripted --fixtures "$fixtures") &&
+id=$(jq -er '.id' <<<"$proposal") &&
+factory maintenance cleanup inspect "$id" --repo .
+```
+
+Inspect the generated diff. Only after authorization run
+`factory maintenance cleanup approve "$id"`, then [queue and verify](#verify-and-inspect).
+Stop pending work with `factory maintenance cleanup revoke "$id"`.
+No worker publishes automatically.
+
+A separate draft pilot requires the [GitHub draft grant](reference.md),
+`draft_host`, `draft_target` (lowercase owner/name) and numeric `draft_repository_id` in the move plan **before approval**, and
+a live independent reviewer. Select `--reviewer codex` or `--reviewer copilot`
+without fixtures when proposing. Only with permission to publish, run
+`factory maintenance cleanup draft "$id"`. This sends the changed guide
+and a short verification summary. Check the entire file for sensitive content.
+Repeat the same command to reconcile a lost PR response under unchanged
+authority. If the remote outcome cannot be confirmed, inspect GitHub and
+preserve the reservation. Never delete the receipt to force another submission.
+No automatic merging or publication of retirement and deletion patches.

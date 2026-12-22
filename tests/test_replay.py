@@ -274,6 +274,16 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.13.0", "0.15.1"),
         ("0.14.0", "0.15.1"),
         ("0.15.0", "0.15.1"),
+        ("0.9.2", "0.16.0"),
+        ("0.10.0", "0.16.0"),
+        ("0.11.0", "0.16.0"),
+        ("0.11.1", "0.16.0"),
+        ("0.11.2", "0.16.0"),
+        ("0.12.0", "0.16.0"),
+        ("0.13.0", "0.16.0"),
+        ("0.14.0", "0.16.0"),
+        ("0.15.0", "0.16.0"),
+        ("0.15.1", "0.16.0"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):
@@ -314,3 +324,15 @@ def test_python_patch_mismatch(factory, recorded, monkeypatch):
     assert f"Python expected {current}, detected {other}" in result
     monkeypatch.setattr(replay.platform, "python_version", lambda: "private-value")
     assert "private-value" not in factory("replay", recorded.name, code=2)
+
+
+def test_resolution_compatibility_fails_closed(monkeypatch):
+    receipt = {
+        "harness": {
+            "sha256": "c22281e97bec7d32cb0926e650a782afc520306e949114f7a6135a5cccee0149"
+        },
+        "environment": {"packages": {"software-factory": "0.15.1"}},
+    }
+    assert replay.matching_harness(receipt)
+    monkeypatch.setattr(replay.harness, "fingerprint", lambda: "unknown")
+    assert not replay.matching_harness(receipt)

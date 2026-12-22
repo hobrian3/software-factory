@@ -36,6 +36,13 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           uv sync --locked --no-dev
+          case "$GITHUB_REF_NAME" in
+            v*.0.0)
+              report="$RUNNER_TEMP/maintenance.json"
+              uv run --offline --no-dev factory maintenance release "$GITHUB_REF_NAME" --revision "$GITHUB_SHA" --json > "$report"
+              python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["status"],len(r["findings"]))' "$report"
+              ;;
+          esac
           uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME"
           uv build
           uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME" dist

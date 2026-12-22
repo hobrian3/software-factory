@@ -25,6 +25,8 @@ Verify functional changes independently. Keep run evidence in private state.
 
 ## Documentation maintenance
 
+Assess architecture impact on every task. For a boundary change, use the [decision template](docs/architecture.md#architecture-decisions) and challenge the actual diff against approved constraints.
+
 Compare the approved base and cumulative patch in both directions. For each
 changed interface, identify the reader, their next action and the closest
 authoritative page in the [documentation index](docs/README.md). Check for
@@ -66,6 +68,8 @@ request it. Never expand scope or change policies, acceptance or architecture
 decisions automatically. For audits and external PR reviews report only.
 
 ## Development checks
+
+See [local setup and Docker verification](docs/development.md) for prerequisites and command scope.
 
 For the managed dependency tests, also preload `node:22-alpine`, use Docker BuildKit with host networking for the loopback trust probe and have OpenSSL on PATH.
 

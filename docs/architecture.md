@@ -252,5 +252,42 @@ path derives one edit twice from a pinned blob, rechecks the grant and
 reconstructs the staged patch in isolation. Passing Docker controls and a complete
 pytest manifest are required before and after. Only the explicitly bound
 retirement identities may disappear. The immutable original observations remain
-in the run. The reviewer sees a summary and the scoped diff. The draft path
-rejects cleanup runs. Reconciliation checks the integrated tree separately.
+in the run. The reviewer sees a summary and the scoped diff. Only the [separate link-repair draft](cleanup.md#repair-one-moved-link) can publish with explicit permission. Reconciliation checks the integrated tree separately.
+
+## Architecture decisions
+
+For each engineering task, identify affected boundaries or give a short reason
+for no impact. Factory records an inferred scope in the run report. It cannot
+infer intent from filenames. Keep trivial changes lightweight. For a meaningful
+change, have the implementer propose the design and an independent reviewer
+challenge the actual patch, observed checks and missing evidence. Resolve
+contradictions with the operator before proceeding.
+
+Use [the image resolution decision](decisions/001-image-resolution.md) as a
+template. Keep these level-two headings in a durable Markdown record.
+
+| Section | What to record |
+|---|---|
+| Problem and justification | User impact and observed evidence |
+| Current architecture | Owners and data flow before the change |
+| Proposed architecture | Smallest change and diagrams where useful |
+| Alternatives | Existing components, simpler choices and reasons |
+| Dependencies | Affected modules, allowed edges and boundaries |
+| Invariants | Guarantees and prohibited behavior |
+| Verification | Deterministic checks, measured benchmarks for performance claims |
+| Compatibility and rollback | Migration, old evidence and reversal |
+| Limitations | Inferences, unverified assumptions and qualification gaps |
+
+Approve design changes separately. Preserve old decisions and link a superseding
+record. A digest and section check establish identity and structure only.
+Use [maintenance rules](maintenance.md#architecture-conformance) to catch drift.
+
+### Local alternatives
+
+A comparison owns no delivery rights. It holds the existing worker lock
+while evaluating independent Git snapshots sequentially. This trades
+throughput for comparable resource use and keeps overlapping proposals out
+of the cleanup queue. SQLite binds the private evidence digest and external
+review to the repository. The approved experiment preserves behavioral
+checks across all three trees and a rollback. A [local comparison](maintenance.md#compare-a-pure-python-component-locally)
+cannot retire tests or establish a new baseline.

@@ -111,6 +111,28 @@ def deliver(
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "source"
         base = workspace.snapshot(repo, root, report.get("base_commit"))
+        if selection := report.get("maintenance_selection"):
+            from .. import maintenance
+
+            config = maintenance.approved(root, base, selection[1])
+            for boundary in config.boundaries:
+                if boundary.decision in task.allowed_paths:
+                    raise RuntimeError(
+                        "Preserve approved architecture records. Supersede in a separate decision."
+                    )
+                if boundary.source in task.allowed_paths and (
+                    report.get("review_mode") != "enforced"
+                    or boundary.decision not in task.context
+                    or checked(
+                        workspace.safe_file(root, boundary.decision), boundary.sha256
+                    )
+                    .stat()
+                    .st_size
+                    > 64000
+                ):
+                    raise RuntimeError(
+                        f"Require enforced review and approved read-only task context for {boundary.decision}"
+                    )
         policy = getattr(spec, "test_integrity", None)
         mapping = report.get("requirements")
         if mapping:
@@ -271,6 +293,8 @@ def deliver(
                         feedback=feedback,
                     )
                     proposal = propose(run, agent, request, repair_of)
+                    if report.get("maintenance_selection") and config.boundaries:
+                        report["design_proposal"] = proposal.summary.strip()[:3000]
                     patch = workspace.apply(
                         root,
                         task,
@@ -311,6 +335,9 @@ def deliver(
                 )
                 (run.path / "change.patch").write_bytes(patch)
                 (folder / "change.patch").write_bytes(patch)
+                from ..maintenance.architecture import scope
+
+                report["architecture_impact"] = scope(changed_files, patch)
                 docs_only = all(map(is_documentation, changed_files))
                 warnings = {}
                 for name in changed_files:
@@ -375,6 +402,16 @@ def deliver(
                             evidence = maintenance.candidate(
                                 verified, base, selection, result
                             )
+                            if evidence.get("architecture", {}).get("affected"):
+                                if not report.get("design_proposal"):
+                                    raise RuntimeError(
+                                        "Missing implementation design rationale"
+                                    )
+                                result["design_proposal"] = report["design_proposal"]
+                            if "architecture" in evidence:
+                                report["architecture_impact"].update(
+                                    evidence["architecture"]
+                                )
                             with run.db:
                                 maintenance.schema(run.db)
                                 maintenance.store(run.db, evidence, "candidate")
@@ -400,6 +437,8 @@ def deliver(
                             verification_sha256=report["verification_sha256"],
                             baseline_sha256=report["baseline_sha256"],
                         )
+                        if report.get("maintenance_selection"):
+                            maintenance.integrity_failure(run.db, report, result)
                         report.pop("integrity_hold", None)
                         try:
                             harness.integrity.enforce(result)

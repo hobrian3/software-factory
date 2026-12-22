@@ -1,0 +1,42 @@
+name: Maintenance
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: "0.13.3"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Inspect PR objects with the trusted base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          FACTORY_OFFLINE: '1'
+          FACTORY_UPDATE_CHECK: '0'
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          uv sync --locked --no-dev
+          git fetch --no-tags origin "refs/pull/$NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          export FACTORY_HOME="$(mktemp -d)"
+          .venv/bin/factory maintenance check --base "$BASE_SHA" --head "$HEAD_SHA" --json > "$FACTORY_HOME/report.json" || status=$?
+          python3 -I - "$FACTORY_HOME/report.json" <<'PY'
+          import collections, json, sys
+          report = json.load(open(sys.argv[1]))
+          print(report["status"], report["reason"])
+          print(collections.Counter((f["rule"],f["change"]) for f in report["findings"]))
+          PY
+          exit "${status:-0}"

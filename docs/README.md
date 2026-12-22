@@ -33,6 +33,8 @@ Already have a project? [Check your workstation](reference.md#workstation-checks
 
 ## Set up a verification environment
 
+- [Develop locally and verify in Docker](development.md) separates host contributor checks from managed verification.
+
 - [Offline installation](reference.md#offline-installation) covers the CLI. [Offline verification](reference.md#offline-verification) covers the additional images and inputs needed to run checks.
 - [Managed dependencies](managed-dependencies.md) explains how to prepare Python and npm dependencies.
 - Use [browser checks](reference.md#browser-checks) to test interactions with a running application.

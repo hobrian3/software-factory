@@ -34,20 +34,22 @@ jobs:
         with:
           version: "0.13.3"
           python-version: "3.12"
-      - name: Install locked dependencies and cache verification image
+      - name: Install locked dependencies
         run: |
           uv sync --locked
-          docker pull python:3.12-slim
-          docker pull node:22-alpine
-          sh examples/python/build-image.sh
-          sh examples/invoices/build-image.sh
-          docker build -t software-factory-browser:1.56 - < examples/annotations/Dockerfile
       - name: Lint and format
         run: |
           uv run --offline ruff check .
           uv run --offline ruff format --check .
       - name: Unit tests
         run: uv run --offline pytest -m 'not docker'
+      - name: Prepare verification images
+        run: |
+          docker pull python:3.12-slim
+          docker pull node:22-alpine
+          sh examples/python/build-image.sh
+          sh examples/invoices/build-image.sh
+          docker build -t software-factory-browser:1.56 - < examples/annotations/Dockerfile
       - name: Docker integration, replay, repair, blocked recovery and isolation
         run: uv run --offline pytest -m docker
       - name: Install package and run offline from outside the checkout

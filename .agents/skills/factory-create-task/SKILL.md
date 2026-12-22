@@ -17,3 +17,7 @@ Follow the target's approved templates. Plan the smallest tutorial, procedure,
 reference or explanation update in the same proposal. Map each risk to a
 scenario, expected result and planned check. Distinguish plans from executions.
 If the guide is outside scope, report its path and request authorization.
+
+State architecture impact. For a meaningful change identify the pinned decision,
+read-only context, alternatives, invariants, verification and rollback. Escalate
+missing authority. A trivial change needs only a reason.
