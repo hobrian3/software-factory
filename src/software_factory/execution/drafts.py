@@ -64,6 +64,10 @@ def candidate(run, folder):
         or review["verification_status"] != "passed"
         or review["candidate_sha256"] != r["candidate_sha256"]
         or review["provider"] != r["review_agent"]
+        or (
+            r.get("intake")
+            and ("model" not in review or review["model"] != r.get("review_model"))
+        )
     ):
         raise ValueError("Review does not approve this candidate")
     (folder / "change.patch").write_bytes(

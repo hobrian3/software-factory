@@ -695,7 +695,7 @@ factory issues list --repo .
 
 Copy the six identity values from setup into the private policy. The following
 illustrates a reusable class of work. Replace the example values. Enabling
-execution authorizes live Codex planning, implementation and independent
+execution authorizes live planning, implementation and independent
 review. The call budget uses one planning response and at most one initial
 implementation plus `retries` repairs per issue. Use provider-side billing
 limits for monetary caps. `batch` limits newly reserved issues per cycle.
@@ -750,6 +750,44 @@ repository guidance. Integration runs serially. After a merge, Factory fetches
 the updated default branch into private storage. A peer verified on the old
 base needs human revalidation. An unclear plan or missing acceptance requires
 operator clarification.
+
+### Issue agents
+
+Append these tables to the private policy **before** starting a batch. Replace
+the example ID with the immutable `issue_id` from `factory issues list`. Replace
+the example model with an approved identifier or omit it for the adapter default.
+
+```toml
+[agents]
+planner = { agent = "codex" }
+implementer = { agent = "copilot", model = "approved-copilot-model-id" }
+reviewer = { agent = "codex" }
+
+[issue_agents."200"]
+implementer = { agent = "codex" }
+reviewer = { agent = "copilot" }
+```
+
+Each issue binding replaces the entire repository binding for that role.
+Unspecified roles default to Codex. A legacy top-level `model` applies to all
+three Codex roles. To migrate, remove it and put that model on each desired
+role. Do not combine the two formats. Agent choices grant no permissions.
+
+Install each selected CLI on the runner. Configure Codex as for ordinary
+deliveries and supply `COPILOT_GITHUB_TOKEN` only through the worker environment
+for Copilot. GitHub CLI authentication alone does not supply this token.
+Dry runs show requested models with availability unverified. They refresh
+GitHub reads without executing providers. Inspect `planner_agent`, `planner_model`,
+`agent`, `agent_model`, `review_agent` and `review_model` with `factory inspect`.
+A null model requests the default. These are requests, not proof of the
+served model. Older runs may have no planner evidence.
+
+Planning, implementation and independent review use separate sessions.
+Repairs retain the implementer. There is no automatic fallback. Inspect
+ambiguous calls before explicitly retrying a pre-execution hold. Editing
+even one override changes the whole grant and can suspend other deliveries.
+To roll back, stop polling, reconcile outstanding work under its original
+policy, then restore the previous settings for new work. Keep all receipts.
 
 ### Daily operation
 

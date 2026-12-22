@@ -258,3 +258,21 @@ pathlib.Path(sys.argv[sys.argv.index("-o")+1]).write_text({verdict!r})
         if path.is_file():
             assert b"copilot-private" not in path.read_bytes()
             assert b"codex-private" not in path.read_bytes()
+
+
+def test_issue_prerequisites_are_role_specific(monkeypatch):
+    from types import SimpleNamespace
+
+    from software_factory import issue_delivery as intake
+
+    monkeypatch.setattr(
+        intake, "shutil", SimpleNamespace(which=lambda name: name == "codex")
+    )
+    monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
+    intake.prerequisites(intake.Roles())
+    roles = intake.Roles(reviewer=intake.Binding(agent="copilot"))
+    with pytest.raises(intake.Hold, match="Install copilot for reviewer"):
+        intake.prerequisites(roles)
+    monkeypatch.setattr(intake, "shutil", SimpleNamespace(which=lambda name: True))
+    with pytest.raises(intake.Hold, match="COPILOT_GITHUB_TOKEN"):
+        intake.prerequisites(roles)

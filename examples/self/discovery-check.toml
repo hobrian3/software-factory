@@ -1,4 +1,4 @@
-image = "software-factory-self:0.12.0"
+image = "software-factory-self:0.13.0"
 command = ["python", "-B", "-c", """
 import json, sys, tempfile
 from pathlib import Path
