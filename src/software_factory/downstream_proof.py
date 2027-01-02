@@ -14,10 +14,11 @@ ACCEPTANCE_JOB = "verify / FactoryLight acceptance"
 
 
 class Hold(Exception):
-    def __init__(self, outcome, reason):
+    def __init__(self, outcome, reason, code=None):
         super().__init__(reason)
         self.outcome = outcome
         self.reason = reason
+        self.code = code or ("pending" if outcome == "waiting" else outcome)
 
 
 def _number(value, field: str) -> int:
@@ -98,8 +99,104 @@ def _verify_pull_request(run: dict, pr: dict) -> None:
             )
 
 
+def _verify_listing(listed, run, pr):
+    """Reject contradictory provenance even if the final run read looks valid."""
+    _verify_pull_request(listed, pr)
+    if (
+        _number(listed["workflow_id"], "listed workflow ID") != run["workflow_id"]
+        or listed["path"] != run["path"]
+        or listed["event"] != run["event"]
+        or (
+            "referenced_workflows" in listed
+            and listed["referenced_workflows"] != run.get("referenced_workflows")
+        )
+    ):
+        raise Hold("blocked", "Resolve conflicting workflow provenance")
+
+
+def current_checks(pages, pr, checks, history):
+    """Keep one current check per suite, never choose between separate runs."""
+    suites = {}
+    for check in checks:
+        suite = _number(check["check_suite"]["id"], "suite ID")
+        suites.setdefault(suite, []).append(check)
+    return [
+        group[0] if len(group) == 1 else current_check(pages, pr, group, history)
+        for _, group in sorted(suites.items())
+    ]
+
+
+def current_check(pages, pr, checks, history=None):
+    """Only discard checks proven to belong to earlier attempts of this same run."""
+    suite = _number(checks[0]["check_suite"]["id"], "check suite ID")
+    name = checks[0]["name"]
+    repo = pr["base"]["repo"]["full_name"]
+    by_url = {}
+    for check in checks:
+        check_id = _number(check["id"], "check ID")
+        url = f"https://api.github.com/repos/{repo}/check-runs/{check_id}"
+        if url in by_url or _number(check["check_suite"]["id"], "suite ID") != suite:
+            raise Hold("blocked", "Resolve duplicate or competing required checks")
+        by_url[url] = check
+    run = _listed_run(pages, suite)
+    run_id = _number(run["id"], "run ID")
+    current = _number(run["run_attempt"], "run attempt")
+    if _number(run["check_suite_id"], "suite ID") != suite:
+        raise Hold("blocked", "Unexpected workflow check suite")
+    attempts = {}
+    unmatched = set(by_url)
+    for job in pages(f"actions/runs/{run_id}/jobs?filter=all", "jobs"):
+        url = job["check_run_url"]
+        if job["name"] != name and url not in by_url:
+            continue
+        attempt = _number(job["run_attempt"], "job attempt")
+        if (
+            job["name"] != name
+            or url not in unmatched
+            or _number(job["run_id"], "job run ID") != run_id
+            or job["head_sha"] != pr["head"]["sha"]
+            or attempt in attempts
+            or attempt > current
+            or (
+                attempt < current
+                and (
+                    job["status"] != "completed" or by_url[url]["status"] != "completed"
+                )
+            )
+        ):
+            raise Hold("blocked", "Resolve conflicting workflow attempts")
+        unmatched.remove(url)
+        attempts[attempt] = by_url[url]
+        if attempt == current and history is not None:
+            history[by_url[url]["id"]] = (run, job)
+    if unmatched or current not in attempts:
+        raise Hold("blocked", "Missing proof for required check attempts")
+    # The normal proof still verifies the current attempt's jobs and rereads the run.
+    return attempts[current]
+
+
+def _listed_run(pages, suite, history=None):
+    # Use the exact run and attempt that justified discarding earlier checks.
+    if history is not None:
+        return history[0]
+    return _one(
+        pages(f"actions/runs?check_suite_id={suite}", "workflow_runs"),
+        "workflow run for the check suite",
+    )
+
+
+def _job_id(job, history):
+    identity = _number(job["id"], "job ID")
+    if history is not None:
+        current = history[1]
+        _success(current, "current attempt job")
+        if _number(current["id"], "current job ID") != identity:
+            raise Hold("blocked", "Resolve conflicting current job identities")
+    return identity
+
+
 def verify_proof(
-    get, pages, policy: Policy, pr: dict, check: dict, merge: str
+    get, pages, policy: Policy, pr: dict, check: dict, merge: str, *, history=None
 ) -> dict[str, int]:
     """Use only repo-scoped REST reads. Never follow URLs from a check or job."""
     try:
@@ -118,10 +215,7 @@ def verify_proof(
         if pr["merge_commit_sha"] != merge or check["head_sha"] != head["sha"]:
             raise Hold("stale", "Refresh the pull request and its acceptance check")
 
-        listed = _one(
-            pages(f"actions/runs?check_suite_id={suite}", "workflow_runs"),
-            "workflow run for the check suite",
-        )
+        listed = _listed_run(pages, suite, history)
         run_id = _number(listed["id"], "run ID")
         attempt = _number(listed["run_attempt"], "run attempt")
         if _number(listed["check_suite_id"], "run suite ID") != suite:
@@ -129,7 +223,7 @@ def verify_proof(
         _success(listed, "workflow run")
         path = f"actions/runs/{run_id}"
         job = _one(pages(f"{path}/attempts/{attempt}/jobs", "jobs"), "acceptance job")
-        job_id = _number(job["id"], "job ID")
+        job_id = _job_id(job, history)
         if (
             job["name"] != ACCEPTANCE_JOB
             or check["name"] != ACCEPTANCE_JOB
@@ -175,6 +269,8 @@ def verify_proof(
                 "blocked", "Verify the reusable workflow path and approved commit pin"
             )
         _verify_pull_request(run, pr)
+        if getattr(policy, "version", None) == 3:
+            _verify_listing(listed, run, pr)
         return {"run_id": run_id, "attempt": attempt, "job_id": job_id}
     except (KeyError, TypeError) as error:
         raise Hold(

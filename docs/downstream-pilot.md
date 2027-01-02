@@ -12,6 +12,48 @@ use FactoryLight itself, a production repository or a repository with deployment
 Use synthetic changes and no live models. The pilot tests GitHub enforcement,
 not just the local decision logic.
 
+## Built-in token pilot
+
+**v0.25.0 is incomplete. NO GO for merging. Keep report mode.** The [first probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection.
+[Pilot A on protected `main`](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53262705773) tested isolated controls. REST hid bypass actors. GraphQL returned `totalCount`/`nodeCount` of `0/0` without bypass and `1/1` with bypass. Both had `hasNextPage: false`.
+The probe failed because the actor entry did not match the expected shape. These controls do not prove live merging on `main`.
+
+Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
+Record the original settings, branches, caller revisions, checks and recovery owner. Begin with [version 3 reports](downstream.md#report-with-the-built-in-token).
+
+### Built-in token compatibility
+
+Use the actual job token. Match the personal repository, exact branch and current tip. Keep all existing protections.
+
+- **Ruleset:** Require one active repository ruleset targeting only the exact base branch. REST active rules must match its detail. Require exactly `deletion`, `non_fast_forward`, `pull_request` with resolved threads and strict `required_status_checks` enforced on creation.
+- Match the GraphQL ruleset identity and active enforcement with REST. Never use classic protection to fill gaps. The async design requires `merge_action: direct_merge` and `bypass_rules: false` on the request. It does not require a globally empty ruleset bypass list. Do not grant bypass privileges.
+- **Classic protection:** Optional with a qualifying ruleset. For the classic path, read the exact effective rule through GraphQL. Require enforced administrators, strict up-to-date checks, resolved conversations, no force pushes and no deletion. Both bypass lists must be complete and empty.
+
+For either path:
+- Require the PR review rule and an explicit count from 0 to 6. Positive counts require stale approval dismissal. Zero excludes required code-owner and last-push approval. Never reduce existing requirements.
+- Require unique GitHub Actions-bound contexts, including `verify / FactoryLight acceptance` and at least one reviewed native check. Confirm the actual workflow producing each context.
+- Reject unsupported or overlapping rulesets, merge queues, wildcard rules, organizations and missing or contradictory evidence. Keep reports if any requirement fails. Do not substitute another token.
+
+Observe an intentional failure, a pass and a held PR. Test stale heads, changed bases, duplicate checks, pending reviews and unavailable rule evidence.
+For duplicate checks, inspect `actions/runs/{id}/jobs?filter=all`. Match each check URL to one job per attempt in the same suite, run and head.
+Only completed earlier attempts of the same run can be excluded. Version 3 verifies every separate suite on the same head.
+Require the same PR, base, head and reviewed workflow for every current run. Pending runs wait. Contradictions, duplicate jobs or missing proof cannot pass.
+The current attempt must still pass the exact workflow, job and verification marker checks. Recheck the run after reading the attempt jobs.
+
+Check that the report job cannot write. Confirm that a token merge will not suppress required follow-up automation.
+Use only the [protected policy and repository switch](downstream.md#report-with-the-built-in-token) for an approved merge trial.
+For the proposed direct `merge-async` path, verify that GitHub enforces the rules with `bypass_rules: false`. Do not infer enforcement from the payload.
+Test [recovery](downstream.md#recover-an-asynchronous-merge) from a pending UUID in the head commit statuses, including after PR closure. Verify the landed head, parents, tree and base branch.
+Test lost replies, missing UUIDs and interrupted polling. Require no blind resubmission. Require external attribution without merge credit for submission responses `200` and `409`.
+Test a hold before submission separately from a late hold. Neither a late hold nor job cancellation can recall a submitted request.
+Return the variable to `report`, cancel runs and inspect GitHub before restoring the protected report policy.
+After reconciling interrupted writes, have the personal repository owner dispatch a fresh manual report. Do not rerun the interrupted job.
+Retain private evidence for every result. No fixture proves unattended operation.
+
+## Historical verification and version 1 App pilot
+
+The remaining instructions apply to the earlier verifier and legacy App. They do not grant version 3 access.
+
 ## Agree on scope and stop conditions
 
 Record the repository ID, owner, protected default branch, starting commit,

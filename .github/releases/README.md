@@ -24,6 +24,15 @@ uv run --offline python scripts/release.py "$tag" dist
 (cd dist && sha256sum -c SHA256SUMS)
 ```
 
+Local `uv build` distributions have no default workflow pin. Use an explicit
+reviewed `--factorylight-sha` for development. Only **Prepare release** uses
+`scripts/release.py "$GITHUB_REF_NAME" dist --tagged`. It checks the repository,
+tag push, checkout and commit, then stages `software_factory/release-pin.txt`
+outside the checkout. The wheel and source audits require the exact release tag
+and reviewed commit. The native jobs repeat that check with `--tagged` and test
+the installed pin after a clean installation and upgrade. Do not substitute a
+local build for a published artifact. Verify the downloaded checksums before use.
+
 ## Native offline archives
 
 Keep the standard audit above separate. It rejects any unexpected file in dist.

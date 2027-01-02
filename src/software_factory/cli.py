@@ -1023,7 +1023,14 @@ def onboard(
     controller: Annotated[
         bool,
         typer.Option(
-            "--controller", help="Include report-mode reconciliation and policy."
+            "--controller", help="Include legacy GitHub App reconciliation and policy."
+        ),
+    ] = False,
+    automerge: Annotated[
+        bool,
+        typer.Option(
+            "--automerge",
+            help="Preview offline Actions reconciliation and a report-only starter policy.",
         ),
     ] = False,
     check: Annotated[
@@ -1032,7 +1039,10 @@ def onboard(
     ] = False,
     factorylight_sha: Annotated[
         str | None,
-        typer.Option(help="Reviewed FactoryLight commit, required for CI writes."),
+        typer.Option(
+            help="Reviewed commit. Automerge defaults to the packaged release pin. "
+            "Required for development builds and other CI writes."
+        ),
     ] = None,
     base: Annotated[
         str | None, typer.Option(help="Controller base branch (default: main).")
@@ -1062,14 +1072,21 @@ def onboard(
                 controller,
                 write,
                 check,
+                automerge=automerge,
             )
             typer.echo(json.dumps(info, indent=2))
             if check and not info["local_ok"]:
                 raise typer.Exit(2)
             return
-        if check or controller or factorylight_sha is not None or base is not None:
+        if (
+            check
+            or controller
+            or automerge
+            or factorylight_sha is not None
+            or base is not None
+        ):
             raise ValueError(
-                "Use --github-ci with --check, --controller, --factorylight-sha or --base"
+                "Use --github-ci with --check, --controller, --automerge, --factorylight-sha or --base"
             )
         if issue_action and draft_action:
             raise ValueError("Manage issue and draft approvals separately")
@@ -1129,7 +1146,7 @@ def onboard(
         )
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        if not github_ci:
+        if not (github_ci or automerge):
             observations.event("onboarding", "invalid_configuration", repo)
         raise typer.BadParameter(error_message(exc)) from exc
 

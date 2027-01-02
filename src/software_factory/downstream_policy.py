@@ -103,10 +103,14 @@ class Policy(Model):
 
 
 def parse_policy(raw: bytes) -> Policy:
+    return _parse(raw, Policy)
+
+
+def _parse(raw, model):
     if not isinstance(raw, bytes) or len(raw) > 65536:
         raise ValueError("Invalid merge policy size")
     try:
-        return Policy.model_validate(tomllib.loads(raw.decode()))
+        return model.model_validate(tomllib.loads(raw.decode()))
     except (ValueError, RecursionError):
         raise ValueError("Invalid merge policy") from None
 
@@ -156,7 +160,7 @@ def _review(reason, path=""):
     label = (
         re.sub(r"[^a-zA-Z0-9._/+-]", "_", path[:200]) if isinstance(path, str) else ""
     )
-    raise Hold("human_review", f"{reason}: {label}" if label else reason)
+    raise Hold("human_review", f"{reason}: {label}" if label else reason, "scope")
 
 
 def _ordinary(policy, path):
@@ -287,6 +291,20 @@ def _tree(get, sha):
     return entries
 
 
+def check_controls(before, controls):
+    # Contents can dereference symlinks. Bind every trusted byte to its own Git blob.
+    for name, data in controls.items():
+        oid = hashlib.sha1(
+            f"blob {len(data)}\0".encode() + data, usedforsecurity=False
+        ).hexdigest()
+        if before.get(name) != ("blob", "100644", oid):
+            raise Hold(
+                "blocked",
+                "Require regular protected policy and workflow blobs",
+                "controls",
+            )
+
+
 def changes(policy, files, base, head, get, *, controls=None):
     expected = _files(policy, files)
     if not _sha(base) or not _sha(head) or base == head:
@@ -312,13 +330,7 @@ def changes(policy, files, base, head, get, *, controls=None):
         if actual.get(path) != expected.get(path):
             _review("Comparison differs from PR files", path)
     before, after = _tree(get, base), _tree(get, head)
-    # Contents can dereference symlinks. Bind every trusted byte to its own Git blob.
-    for name, data in (controls or {}).items():
-        oid = hashlib.sha1(
-            f"blob {len(data)}\0".encode() + data, usedforsecurity=False
-        ).hexdigest()
-        if before.get(name) != ("blob", "100644", oid):
-            raise Hold("blocked", "Require regular protected policy and workflow blobs")
+    check_controls(before, controls or {})
     for path, (sha, *_) in expected.items():
         if (
             path not in before

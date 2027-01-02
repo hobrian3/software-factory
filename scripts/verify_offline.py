@@ -18,7 +18,7 @@ def run(*args, fail=False):
     return result.stdout
 
 
-def exercise(dist, old, base):
+def exercise(dist, old, base, pin=None):
     os.environ["PATH"] = (
         str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
     )
@@ -117,6 +117,10 @@ def exercise(dist, old, base):
         assert f"software-factory v{version}" in run("uv", "tool", "list", "--offline")
         run(cli, "update", "--offline", archive)
         assert version in run(cli, "skills", "list")
+        if pin is not None:
+            python = home / "tools/software-factory/bin/python"
+            probe = "from software_factory.release_pin import default_pin; print(default_pin())"
+            assert run(python, "-I", "-c", probe).strip() == pin
         assert set(skills.iterdir()) == {custom, *links}
         assert all(p.readlink() == dest and p.is_dir() for p, dest in links.items())
         run(cli, "skills", "sync")
@@ -143,4 +147,9 @@ def exercise(dist, old, base):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="offline test ") as tmp:
-        exercise(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp))
+        exercise(
+            Path(sys.argv[1]).resolve(),
+            Path(sys.argv[2]).resolve(),
+            Path(tmp),
+            *sys.argv[3:],
+        )

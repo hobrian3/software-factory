@@ -66,24 +66,25 @@ Select the root of a committed Git repository. Start from a clean copy of the ap
 Use a trusted CLI that matches the reviewed FactoryLight revision.
 
 ```text
-factory onboard --repo PATH --github-ci [--controller] [--base BRANCH]
+factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRANCH]
     [--factorylight-sha PIN] [--write | --check]
 ```
 
 | Option | Behavior |
 | --- | --- |
 | `--github-ci` | Preview the read-only **FactoryLight PR** caller at `.github/workflows/factorylight-pr.yml` as JSON. Do not combine this mode with a subproject, `--github`, `--github-remote` or approval changes. |
-| `--controller` | Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
+| `--automerge` | v0.25.0 candidate. Add `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml` version 3. Start with built-in token reports. Generate local workflow hashes, not check approvals. |
+| `--controller` | Legacy App only. Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
 | `--base BRANCH` | Set the controller policy's base branch. The default is `main`. This option does not switch branches or discover the remote default. |
-| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. Omitting the pin gives a placeholder preview, not an installable reference. |
+| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. With `--automerge`, omission selects the installed release pin. Missing or invalid release metadata requires an explicit reviewed override. Other modes show a placeholder preview without a pin. |
 | `--write` | Create missing files only. Requires a confirmed pin. Preserves matching callers and valid custom policies with the same base and pin. Does not create acceptance checks. |
 | `--check` | Compare local callers with the pinned templates and validate the selected policy and local acceptance inputs without writing. A passing check requires the pin. |
 
-First inspect the proposed scope:
+For [ordinary PRs](downstream.md#start-with-read-only-verification), preview `factory onboard --repo . --github-ci --automerge` first.
+Review `preview`, `diff` and `native_workflows`. Caller bytes must match. Any missing, changed or extra native workflow requires review.
+For new policies, the CLI suggests `native_checks` for simple PR workflows with unique static job names or IDs. Compare them with observed required contexts. Resolve matrices, expressions, duplicates and unsupported syntax manually. A local match does not prove that a workflow produced a GitHub check.
 
-```sh
-factory onboard --repo . --github-ci
-```
+**Historical verifier example:** the following explicit pin is not for `--automerge`.
 
 Resolve a published, approved `hobrian3/factorylight` revision to its full commit ID.
 Review `.github/workflows/verify-downstream.yml` at that commit.
@@ -116,7 +117,8 @@ Repeating the same command preserves matching files.
 
 The CLI inspects the working tree, not the approved remote commit. It does not run acceptance, authenticate, publish or change GitHub settings.
 `remote` leaves permissions, pin availability, workflow identity, required checks, protection, ambiguous evidence and rollout readiness unknown.
-If either controller file exists, restore a missing PR caller only with `--controller` and a reviewed report policy. A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
+If either controller file exists, restore a missing caller with a reviewed report policy and its matching option.
+Use `--automerge` for version 3 or `--controller` for version 1. Neither option alone authorizes a merge.
 
 ### Changed Python tests
 
@@ -944,7 +946,7 @@ The [offline CLI archive](#offline-installation) supplies Python wheels. Verific
 
 ### Connected preparation
 
-On a connected Linux host matching the destination architecture, use the clean [reviewed checkout](../README.md#install) for your release. Prepare the shipping and [invoice](../examples/invoices/README.md) images with approved package access. Stop on any error.
+On a connected Linux host matching the destination architecture, use the clean [reviewed checkout](onboarding.md#matching-source) for your release. Prepare the shipping and [invoice](../examples/invoices/README.md) images with approved package access. Stop on any error.
 
 ```sh
 docker pull python:3.12-slim
@@ -1177,6 +1179,8 @@ attacker controlling both the archive and checksum file could replace both.
 3. Check `factory status` and replay a known run. Matching Python patch, verifier,
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
+
+The v0.25.0 candidate permits direct replay from v0.23.0 and v0.24.0 with matching fingerprints and environment. It rejects v0.22.0 evidence. Preserve each original installation and its state. Do not chain replay exceptions.
 
 The v0.24.0 candidate permits direct replay from v0.23.0 only with matching evidence and environment. It does not accept v0.22.0 runs or extend legacy mapping support.
 The v0.23.0 installer gate tests only direct replay from v0.22.0. It does not extend legacy mapping support.
@@ -1560,6 +1564,7 @@ Use `factory status`, `factory inspect` and `factory metrics` to read private ev
 | `factory onboard --disable-issues` | `false` |
 | `factory onboard --github-ci` | `false` |
 | `factory onboard --controller` | `false` |
+| `factory onboard --automerge` | `false` |
 | `factory onboard --check` | `false` |
 | `factory onboard --factorylight-sha` | `null` |
 | `factory onboard --base` | `null` |

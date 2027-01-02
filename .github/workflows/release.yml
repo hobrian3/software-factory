@@ -43,9 +43,7 @@ jobs:
               python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["status"],len(r["findings"]))' "$report"
               ;;
           esac
-          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME"
-          uv build
-          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME" dist
+          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME" dist --tagged
       - name: Smoke test the wheel outside the repository
         run: |
           uv export --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/constraints.txt"
@@ -104,8 +102,8 @@ jobs:
           (cd previous && grep '\.whl$' SHA256SUMS | shasum -a 256 -c -)
       - name: Assemble native archive
         run: |
-          uv run --locked --no-dev python scripts/offline.py "$GITHUB_REF_NAME" "${{ matrix.target }}"
-          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME" dist --offline
+          uv run --locked --no-dev python scripts/offline.py "$GITHUB_REF_NAME" "${{ matrix.target }}" --tagged
+          uv run --offline --no-dev python scripts/release.py "$GITHUB_REF_NAME" dist --offline --tagged
       - name: Verify Linux offline installation and historical replay
         if: runner.os == 'Linux'
         run: |
@@ -113,14 +111,14 @@ jobs:
             -v "$PWD/dist:/dist:ro" -v "$PWD/previous:/old:ro" \
             -v "$(command -v uv):/usr/local/bin/uv:ro" \
             -v "$PWD/scripts/verify_offline.py:/verify.py:ro" \
-            python:3.12-slim python -I /verify.py /dist /old
+            python:3.12-slim python -I /verify.py /dist /old "$GITHUB_SHA"
           docker pull python:3.12-slim
           sh scripts/verify_upgrade.sh
       - name: Verify Apple Silicon offline installation
         if: runner.os == 'macOS'
         run: |
           sandbox-exec -p '(version 1) (allow default) (deny network*)' \
-            "$(uv python find --system 3.12)" -I scripts/verify_offline.py dist previous
+            "$(uv python find --system 3.12)" -I scripts/verify_offline.py dist previous "$GITHUB_SHA"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: offline-${{ matrix.target }}

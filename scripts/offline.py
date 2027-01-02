@@ -1,5 +1,6 @@
 """Assemble a native CPython 3.12 wheelhouse from the audited release and uv.lock."""
 
+import argparse
 import json
 import shutil
 import subprocess
@@ -10,7 +11,7 @@ import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
-from release import check_dist, license_files, validate
+from release import check_dist, license_files, tagged_pin, validate
 
 from software_factory import distribution
 from software_factory.skills import NAMES
@@ -34,11 +35,11 @@ def describe(wheel, licenses):
     )
 
 
-def build(tag, target, dist):
+def build(tag, target, dist, *, tagged=False):
     version = validate(tag)
     if distribution.target() != target:
         raise SystemExit(f"Expected native CPython 3.12 on {target}")
-    check_dist(dist, version)
+    check_dist(dist, version, pin=tagged_pin(tag) if tagged else None)
     archive = dist / f"software-factory-{version}-offline-{target}.tar.gz"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "software-factory-offline"
@@ -102,4 +103,9 @@ def build(tag, target, dist):
 
 
 if __name__ == "__main__":
-    build(sys.argv[1], sys.argv[2], Path("dist"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("tag")
+    parser.add_argument("target")
+    parser.add_argument("--tagged", action="store_true")
+    args = parser.parse_args()
+    build(args.tag, args.target, Path("dist"), tagged=args.tagged)

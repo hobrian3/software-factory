@@ -47,10 +47,8 @@ def base_blob(repo, parent, name, limit):
 
 
 def revision(repo: Path, ref: str = "HEAD", *, offline=False) -> str:
-    if (
-        Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
-        != repo
-    ):
+    root = git(repo, "rev-parse", "--show-toplevel", offline=offline)
+    if Path(root.decode().strip()).resolve() != repo:
         raise ValueError("Expected Git repository root")
     try:
         return (

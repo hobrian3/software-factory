@@ -198,7 +198,7 @@ Keep the original repository path and reachable commit, saved state, matching Py
 
 The 0.20.0, 0.21.0, 0.21.1, 0.21.2 and 0.22.0 mapping readers accept only direct transitions from listed releases with their audited harness fingerprints to their shared exact fingerprint. The source groups cover 0.9.2 through 0.13.0 (without test integrity), 0.14.0 through 0.15.1 (before the resolver change), and 0.16.0 through 0.19.0. Unlisted patch versions do not qualify. The exception accepts no mapping or a version 1 mapping. It does not convert historical evidence into version 2 coverage or qualify reverse replay.
 
-The environment check remains a separate gate. The direct package transitions 0.21.2 to 0.22.0 and 0.22.0 to 0.23.0 do not compose. Version 0.23.0 does not inherit the legacy mapping exception. Mapping-reader recognition does not qualify other packages, older sources, reverse transitions or changed dependencies.
+The environment check remains a separate gate. The direct package transitions 0.21.2 to 0.22.0, 0.22.0 to 0.23.0, 0.23.0 to 0.24.0, 0.23.0 to 0.25.0 and 0.24.0 to 0.25.0 do not compose. Version 0.23.0 does not inherit the legacy mapping exception. Mapping-reader recognition does not qualify other packages, older sources, reverse transitions or changed dependencies.
 
 For a delivery with independent review probes, replay also runs the retained checks bound to the recorded attempt. It verifies each linked manifest digest, records the comparison in `review_checks` and includes the result in `matches`. Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
@@ -389,6 +389,8 @@ The [v0.18 simplification proposal](decisions/002-harness-boundaries.md) compare
 The [v0.20 prerequisite proposal](decisions/004-delivery-prerequisites.md) separates protected reports from live grants. It illustrates the refresh, verification and production evidence paths.
 
 The [ordinary PR decision and before/after diagrams](decisions/005-downstream.md) separate read-only verification from protected GitHub reconciliation. Watcher deliveries remain reserved. See [downstream adoption](downstream.md) for the supported subset and [self-adoption](downstream.md#factorylight-self-adoption) for the disabled controller setup.
+
+The [built-in token proposal](decisions/008-actions-delivery.md) keeps verification independent. It separates version 3 report policy from the repository write switch. The legacy App uses version 1.
 
 ### Local alternatives
 

@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -38,6 +40,57 @@ def validate(tag):
             "Release notes and changelog must name the same tag and milestone"
         )
     return version
+
+
+PIN_FILE = "software_factory/release-pin.txt"
+
+
+def tagged_pin(tag):
+    """Only the reviewed repository's tag push can stamp release artifacts."""
+    sha = os.environ.get("GITHUB_SHA", "")
+    if (
+        os.environ.get("GITHUB_REPOSITORY") != "hobrian3/factorylight"
+        or os.environ.get("GITHUB_EVENT_NAME") != "push"
+        or os.environ.get("GITHUB_REF") != f"refs/tags/{tag}"
+        or not re.fullmatch("[0-9a-f]{40}", sha)
+        or sha == "0" * 40
+    ):
+        raise SystemExit("Expected a FactoryLight tag push with a full commit SHA")
+    for ref in ("HEAD", f"refs/tags/{tag}^{{commit}}"):
+        if subprocess.check_output(["git", "rev-parse", ref], text=True).strip() != sha:
+            raise SystemExit("Release tag and checkout must match GITHUB_SHA")
+    if subprocess.check_output(
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "--",
+            "src",
+            ".agents",
+            "pyproject.toml",
+            "LICENSE",
+        ]
+    ):
+        raise SystemExit("Expected a clean release checkout")
+    return sha
+
+
+def build_release(directory, version, sha):
+    """Stage the pin outside the checkout so subsequent local builds stay unpinned."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for name in ("pyproject.toml", "LICENSE"):
+            shutil.copy(name, root)
+        for name in ("src/software_factory", ".agents/skills"):
+            shutil.copytree(
+                name, root / name, ignore=shutil.ignore_patterns("__pycache__")
+            )
+        with (root / "src" / PIN_FILE).open("xb") as pin:
+            pin.write(f"v{version} {sha}\n".encode())
+        subprocess.run(
+            ["uv", "build", "--offline", "--out-dir", directory.resolve(), root],
+            check=True,
+        )
 
 
 def audit(files, expected, metadata, version):
@@ -138,7 +191,7 @@ def license_files(archive):
     return files
 
 
-def check_dist(directory, version, *, offline=False):
+def check_dist(directory, version, *, offline=False, pin=None):
     stem = f"software_factory-{version}"
     wheel = directory / f"{stem}-py3-none-any.whl"
     source = directory / f"{stem}.tar.gz"
@@ -153,6 +206,9 @@ def check_dist(directory, version, *, offline=False):
     modules = {
         str(p.relative_to("src")) for p in Path("src/software_factory").rglob("*.py")
     }
+    if pin is not None:
+        modules.add(PIN_FILE)
+        expected_pin = f"v{version} {pin}\n".encode()
     skills = {
         f"skills/{name}/{file}"
         for name in NAMES
@@ -167,6 +223,8 @@ def check_dist(directory, version, *, offline=False):
         }
         if len(files) != sum(not entry.is_dir() for entry in z.infolist()):
             raise SystemExit("Duplicate wheel entries")
+    if pin is not None and files.get(PIN_FILE) != expected_pin:
+        raise SystemExit("Wheel release pin mismatch")
     audit(
         files,
         modules
@@ -193,6 +251,8 @@ def check_dist(directory, version, *, offline=False):
             if name == entry.name or not entry.isfile() or name in files:
                 raise SystemExit("Invalid source distribution entry")
             files[name] = archive.extractfile(entry).read()
+    if pin is not None and files.get(f"src/{PIN_FILE}") != expected_pin:
+        raise SystemExit("Source release pin mismatch")
     audit(
         files,
         {f"src/{n}" for n in modules}
@@ -219,9 +279,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Audit the native archive and all three checksums",
     )
+    parser.add_argument(
+        "--tagged",
+        action="store_true",
+        help="Build and audit the tag push, or audit it with --offline",
+    )
     args = parser.parse_args()
     version = validate(args.tag)
     if args.directory:
-        check_dist(args.directory, version, offline=args.offline)
-    elif args.offline:
-        parser.error("--offline requires a distribution directory")
+        pin = tagged_pin(args.tag) if args.tagged else None
+        if args.tagged and not args.offline:
+            build_release(args.directory, version, pin)
+        check_dist(args.directory, version, offline=args.offline, pin=pin)
+    elif args.offline or args.tagged:
+        parser.error("--offline and --tagged require a distribution directory")

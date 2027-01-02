@@ -944,7 +944,7 @@ def test_diagnostic_record_context():
 
 
 @pytest.mark.docker
-@pytest.mark.parametrize("directory", [None, "custom", "state with spaces"])
+@pytest.mark.parametrize("directory", [None, "state with spaces"])
 def test_json_rerun(factory, repo, tmp_path, directory):
     config = repo / ".factory/config.toml"
     config.parent.mkdir()

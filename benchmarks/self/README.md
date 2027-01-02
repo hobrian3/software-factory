@@ -11,7 +11,7 @@ PATH, Git, Docker and Python 3.12. The historical commit below is the **target**
 If your clone lacks that commit, obtain the reviewed history before proceeding.
 The local remote URL is for draft previews only.
 
-Preload `python:3.12-slim` for events and `software-factory-self:0.24.0` for discovery and metrics. From trusted source, `sh scripts/build-self-image.sh` builds the self image using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git, Tini and OpenSSH `ssh-keygen`. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. These runs use external acceptance checks and enforced scripted review. They do not run the target repository's development checks.
+Preload `python:3.12-slim` for events and `software-factory-self:0.25.0` for discovery and metrics. From trusted source, `sh scripts/build-self-image.sh` builds the self image using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git, Tini and OpenSSH `ssh-keygen`. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. These runs use external acceptance checks and enforced scripted review. They do not run the target repository's development checks.
 
 ```sh
 export FACTORY_OFFLINE=1 FACTORY_UPDATE_CHECK=0

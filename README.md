@@ -14,110 +14,60 @@
 
 </div>
 
-FactoryLight helps developers check local edits and coding-agent patches against rules they control.
-Keep your editor, agent and CI. Inspect the saved patch and reproduce its checks before deciding what to ship.
+FactoryLight tests pull requests against cases from the protected base branch. Keep your CI, editor and coding agent.
 
 <a id="who-is-it-for"></a>
 <a id="from-requirements-to-verified-software"></a>
 <a id="why-software-factory"></a>
-
-## Why FactoryLight?
-
-Free shipping starts at `$50`. A threshold of `$49.50` passes tests at `$49`, `$50` and `$51`.
-An independent case at `$49.99` catches the missing `$5` fee.
-Keep expected results outside the editable repository so a patch cannot change the rule it must pass.
-
+<a id="why-factorylight"></a>
 <a id="choose-a-workflow"></a>
+<a id="what-you-can-do"></a>
 
-## What you can do
+Free shipping starts at `$50`. A wrong threshold of `$49.50` passes tests at `$49`, `$50` and `$51`.
+An independent case at `$49.99` catches the missing `$5` fee.
 
-Choose **one** path. None requires a model account, GitHub App or issue worker.
+## Check pull requests
 
-| Start here | First action | Result to inspect |
-| --- | --- | --- |
-| [Try disposable shipping](docs/getting-started.md) | Prepare two Docker images and create a temporary Git repository. | See the project pass and the independent check fail. Fix the threshold and replay the saved failure offline. |
-| [Check one rule in your repository](docs/onboarding.md) | Preview metadata with `factory onboard --repo .`. Choose one boundary case outside the checkout. | Compare project checks and independent acceptance for the same local edits in separate runs. |
-| [Add read-only GitHub Actions](docs/downstream.md#start-with-read-only-verification) | Preview the caller with `factory onboard --repo . --github-ci`. | After owner approval, check the proposed merge against protected base data alongside existing CI. |
+**v0.25.0 is incomplete. Automatic merging is off by default.** Keep report mode. The [ruleset probe](docs/downstream-pilot.md#built-in-token-pilot) did not qualify live asynchronous merging or recovery.
+Version 3 targets [direct merge requests without bypass](docs/downstream.md#recover-an-asynchronous-merge). A hold cannot cancel a submitted request.
+With a matching release installation, start at the Git root:
 
-Local verification uses Docker and saves private evidence. It needs no GitHub login and does not publish.
-The hosted job uses Docker on a GitHub-hosted Linux runner with `contents: read`. Actions usage can incur costs.
-The job accepts only a data profile and JSON cases, not a local verification profile.
+```sh
+factory onboard --repo . --github-ci --automerge
+# Review the pin, both callers, CI hashes and inferred check names.
+factory onboard --repo . --github-ci --automerge --write
+# Supply the independent acceptance profile and JSON cases.
+factory onboard --repo . --github-ci --automerge --check
+```
+
+[Onboarding](docs/downstream.md#start-with-read-only-verification) works offline without a GitHub login or remote. It preserves existing CI. A local pass leaves GitHub settings unknown.
+GitHub Actions uses the built-in token for reports. Actions usage can incur costs.
+
+<a id="run-the-demo"></a>
+
+For local checks, [try the shipping example](docs/getting-started.md) or [check your own repository](docs/onboarding.md).
 
 <a id="quickstart"></a>
 <a id="prerequisites"></a>
 
 ## Install
 
-Use Git, Python 3.12+, [uv](https://docs.astral.sh/uv/) and a POSIX shell.
-Check [workstation requirements](docs/reference.md#workstation-checks) before local verification.
-Metadata previews need no Docker. Verification requires a local Linux Docker daemon and prepared images. FactoryLight does not pull missing images automatically.
-
-- **Disconnected:** Skip the connected commands below. Use [offline installation](docs/reference.md#offline-installation) and [verified image transfer](docs/reference.md#offline-verification). Resume at [local shipping checks](docs/getting-started.md#local-checks) or [repository inspection](docs/onboarding.md#inspect-a-committed-python-repository).
-- **Connected CLI:** [Verify and install the latest published wheel](docs/onboarding.md#installation), [v0.23.0](https://github.com/hobrian3/factorylight/releases/tag/v0.23.0). For an existing installation, check its version against the installation record. Use matching documentation.
-- **Source checkout:** Image scripts and examples need matching reviewed source. The v0.24.0 candidate is unpublished. Do not assume the published CLI includes newer source features.
-- **Actions pin:** Review the [workflow commit](docs/downstream-pilot.md#verify-the-published-pin) separately. Installing a CLI does not update the caller or its verifier.
-
-**Connected only.** For v0.23.0 scripts or a source installation, review this checkout outside the candidate repository:
-
-```sh
-git clone https://github.com/hobrian3/factorylight.git
-cd factorylight
-git checkout --detach 99049acfbebff3d394c6aa995bbb2283d5034273
-```
-
-If the CLI is already installed, skip installation. Otherwise, to install from this reviewed source instead of the wheel:
-
-```sh
-uv tool install .
-export PATH="$(uv tool dir --bin):$PATH"
-factory --help
-```
-
+[Verify the published v0.23.0 wheel](docs/onboarding.md#installation) or use [offline installation](docs/reference.md#offline-installation).
+Use the documentation and source for your installed version. Older releases do not include `--automerge`.
+For local verification, check [Docker requirements](docs/reference.md#workstation-checks) and [image transfer](docs/reference.md#offline-verification).
 See [upgrades and rollback](docs/reference.md#upgrades-and-rollback) before replacing an installation.
 
 <a id="built-for-controlled-autonomy"></a>
 <a id="how-it-works"></a>
-
-## Where FactoryLight fits in your development workflow
-
-<a id="run-the-demo"></a>
-
-### Set up repository rules
-
-Review and commit `.factory/config.toml` before using project checks. Empty checks cannot verify a change.
-Have the acceptance owner approve a [separate profile](docs/onboarding.md#keep-independent-acceptance-separate) with expected results for your rule.
-A passing project suite cannot override a failed independent check.
-
-### Use your own repository
-
-From the configured target, `factory verify --repo . --json` checks a snapshot without starting an agent.
-Inspect `attempts[].project_checks`. Exit 1 indicates failed checks or hidden edits. Exit 2 indicates unavailable verification.
-Use [repository onboarding](docs/onboarding.md) for image preparation, independent verification and recovery.
-
+<a id="where-factorylight-fits-in-your-development-workflow"></a>
+<a id="set-up-repository-rules"></a>
+<a id="use-your-own-repository"></a>
 <a id="what-this-enables"></a>
 <a id="github-issue-delivery"></a>
 <a id="repository-maintenance"></a>
-
-## Features
-
-These advanced options are separate from onboarding. **Automatic merging is off by default.**
-A passing check grants no permission. Your team owns deployment and rollback.
-
-### Verify a change
-
-- [Managed dependencies](docs/managed-dependencies.md), [browser checks](docs/reference.md#browser-checks) and [final image checks](docs/final-image.md).
-- [Pytest integrity](docs/reference.md#pytest-integrity) and [requirement mapping](docs/reference.md#requirement-mapping).
-
-### Deliver a task
-
-- [Task scope](docs/reference.md#task-inputs), [parallel execution](docs/reference.md#parallel-execution) and [review options](docs/reference.md#review-options). Agent review does not replace independent verification.
-- [Issue delivery](docs/github-delivery.md#choose-an-automation-level) needs private policy and GitHub access. Live agents can disclose context and incur costs. Authorize execution, PR creation, refresh and merging separately.
-- Use the [Linux repository manager](docs/github-delivery.md#linux-repository-manager) only for persistent supervision. Keep each repository’s policy and state separate. Live coding roles need their approved runtime or credentials.
-- The optional [ordinary PR controller](docs/downstream-pilot.md) needs separate policy, App credentials and live qualification. Start in report mode.
-
-### Inspect results and maintain a project
-
-- [History and replay](docs/architecture.md#replay), [legacy bundles](docs/reference.md#bundle-commands) and [release readiness](docs/reference.md#generalized-evidence-assessment).
-- [Maintenance](docs/maintenance.md), [approved cleanup](docs/cleanup.md) and [operational improvements](docs/reference.md#evidence-driven-improvements).
+<a id="features"></a>
+<a id="verify-a-change"></a>
+<a id="deliver-a-task"></a>
+<a id="inspect-results-and-maintain-a-project"></a>
 
 [Documentation](docs/README.md) · [CLI reference](docs/reference.md) · [Architecture](docs/architecture.md) · [Troubleshooting](docs/reference.md#troubleshooting) · [Contributor guide](docs/development.md) · [Project guidelines](AGENTS.md)

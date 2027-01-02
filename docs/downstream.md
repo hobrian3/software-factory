@@ -1,14 +1,86 @@
 # Verify ordinary pull requests
 
-A developer opens a normal PR. The team keeps its tools and existing CI.
-One read-only job tests a synthetic merge against the application's approved inputs.
-No issue, label, agent, local worker, model key or GitHub App is required.
-[Install the CLI](onboarding.md#installation) for local preview and generation. Skip local project onboarding.
-The preview needs no Docker or GitHub credentials. The hosted job needs Docker and `contents: read`.
-The [separate qualification pilot](downstream-pilot.md) covers GitHub enforcement and the optional controller.
-A green job alone never grants merge permission. No live downstream qualification is claimed here.
+Keep existing CI. Test the proposed merge against protected base cases. Inspect a report before considering any write.
+**v0.25.0 is INCOMPLETE. Live unattended merging remains unproven.**
 
 ## Start with read-only verification
+
+Use a matching release installation at the root of a clean Git repository with a commit.
+These commands work offline without authentication, a Git remote or Docker. They do not run acceptance or change GitHub.
+
+```sh
+factory onboard --repo . --github-ci --automerge
+```
+
+1. Inspect `preview`, `diff` and `native_workflows`. Confirm the default branch. Add `--base BRANCH` throughout if it differs from `main`.
+2. Review the full upstream commit from installed release metadata. Development builds without valid metadata need a reviewed `--factorylight-sha PIN` on every command. Never substitute the target's `HEAD`.
+3. Review both pinned callers under `.github/workflows/`: `factorylight-pr.yml` and `factorylight-reconcile.yml`. Keep their bytes unchanged. Review `.factory/merge.toml` separately.
+
+```sh
+factory onboard --repo . --github-ci --automerge --write
+```
+
+`--write` creates missing files only. Preserve custom CI. Investigate conflicting callers or possible competing writers instead of overwriting them.
+Supply the missing [data-only `.factory/ci.toml` and JSON cases](../examples/downstream/docs/guides/double.md) separately. The generator cannot choose your expected results.
+
+```sh
+factory onboard --repo . --github-ci --automerge --check
+```
+
+Expect `local_ok` and exit 0 only for a local match. Missing cases or changed callers fail the check. `remote` remains unknown.
+Review [exit codes and recovery](reference.md#github-ci-onboarding). Repeat the check after policy changes.
+
+## Report with the built-in token
+
+Keep `FACTORYLIGHT_MODE` unset or set it to `report`. GitHub runs the verifier with `contents: read` and uses `GITHUB_TOKEN` for reconciliation.
+The report job reads Actions, checks, contents, pull requests and statuses. Only the merge job requests contents and statuses write access.
+No separate App or token fallback applies. Hosted Linux jobs need Docker and can incur charges.
+
+### Review the protected policy
+
+| Version 3 field | Review before adoption |
+| --- | --- |
+| `mode`, `base`, `factorylight_sha` | Start with `report`. Match the protected default branch and the immutable upstream commit in both callers. |
+| `auto_paths` | List exact existing regular files, not patterns. Start empty. Only low-risk supported source or documentation qualifies. |
+| `max_files`, `max_changed_lines` | Limit the entire change. The generated limits are 4 files and 120 changed lines. |
+| `hold_labels` | Keep explicit stop labels. Defaults: `hold`, `factory-hold`. |
+| `trusted_authors` | Start empty. Approve positive numeric GitHub user IDs or `"@owner"` for a personal repository. |
+| `native_workflows` | The CLI hashes existing workflow bytes locally with SHA-256. Review each file and its dependencies. Discovery does not establish trust. |
+| `native_checks` | New policies suggest unique static PR job names or job IDs. Confirm them against required checks. Correct missing or ambiguous mappings. For example, `native_checks = { "unit" = ".github/workflows/ci.yml" }`. Exclude FactoryLight acceptance. |
+
+Do not enter repository or workflow IDs. GitHub supplies identity evidence at runtime.
+`trusted_authors` checks the PR opener, not every contributor to its branch. Use zero required reviews only if you trust every branch writer.
+Otherwise require independent approval of the current head and dismiss stale reviews.
+After owner approval, observe a pass and an intentional failure. Compare actual contexts with the policy. Keep every mandatory check.
+If CI changes, review the new bytes and hashes before updating the policy. Never remove controls to clear a hold.
+Duplicate checks need [proof across attempts](downstream-pilot.md#built-in-token-compatibility). A newer green check alone cannot resolve a duplicate.
+
+**Keep report mode. Automatic merging is NO GO.** On personal GitHub.com repositories, version 3 can verify [one exact branch ruleset or exact classic protection](downstream-pilot.md#built-in-token-compatibility).
+Keep existing protections. A strict ruleset must qualify independently. If REST omits the merge-commit setting, the job checks `mergeCommitAllowed` through GraphQL with the same token. Missing evidence, an identity mismatch or an explicit denial blocks delivery. Version 3 targets enforcement on the individual request, not proof that nobody can bypass the rules.
+Do not activate if a required follow-up depends on a token-generated push or PR event. GitHub can suppress that event.
+
+Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. A reviewed `mode = "merge"` asserts exclusive merge ownership and compatible post-merge behavior.
+Only then may the owner set the repository Actions variable `FACTORYLIGHT_MODE=merge` to select the write job.
+Set `FACTORYLIGHT_MODE=report` to disable future merge jobs. Cancel active runs and reconcile any submitted request before changing controls.
+
+### Recover an asynchronous merge
+
+The version 3 design uses `merge-async` for a direct merge of the verified head with `bypass_rules: false`.
+It does not enable native auto-merge or use a merge queue. The head guard does not lock the base, labels or policy.
+A hold observed before submission stops the write. After submission, a hold, a mode change or job cancellation cannot recall the request.
+
+1. Keep report mode. Inspect the run summary and the PR head's commit statuses. An attempt receipt does not prove submission or success.
+2. Inspect the UUID in the head statuses. The controller indexes attempts and terminal results on the oldest commit in the protected caller’s file history. This also covers closed PRs. Preserve that history. If the history or status list exceeds the pagination limit, stop for operator review.
+   Only the trusted merge job can [read the result](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps#repository-permissions-for-contents). Reports inspect receipts without polling. The job polls immediately and after 1, 2 and 4 seconds. A later run resumes unresolved requests. GitHub [expires results](https://docs.github.com/en/rest/pulls/pulls#get-the-result-of-an-asynchronous-merge) 24 hours after the last update.
+3. Compare the result with the PR, ordered merge parents, tested tree and base history. Treat HTTP `200` or `409` on submission as external, not FactoryLight merge credit.
+4. If the UUID is missing or the evidence conflicts, stop and ask the owner to reconcile GitHub history. Never delete receipts or resubmit blindly.
+5. Only after confirming that no request remains pending and no merge occurred, consider a new reviewed head. Do not retry the reserved head.
+
+After an interrupted job, the repository owner must dispatch a successful manual report before restoring merge mode.
+
+## Historical read-only installation and legacy App
+
+The remaining procedures cover earlier releases and this repository's rehearsal. They do not configure version 3.
 
 Run the commands below from the target repository's Git root with a committed baseline.
 For a local-only rehearsal, first [create the disposable integer target](../examples/downstream/docs/guides/double.md#prepare-the-disposable-repository).
@@ -59,6 +131,8 @@ Keep any mandatory assurance in independently protected, uniquely named CI.
 Do not grant automation if semantic risk or missing evidence requires judgment.
 
 ### Offline command contract
+
+These options describe the historical verifier and version 1 App. See the [current CLI contract](reference.md#github-ci-onboarding) for `--automerge`.
 
 ```text
 factory onboard --repo PATH --github-ci [--controller] [--base BRANCH]
@@ -125,7 +199,7 @@ The [live pilot](downstream-pilot.md) belongs in a separate disposable repositor
 
 ## Evaluate merging without granting it
 
-Use the [separate pilot](downstream-pilot.md) with approval. The controller
+The following sections apply to the legacy App only. Use the [separate pilot](downstream-pilot.md) with approval. The controller
 requires classic protection, enforced admins, no bypass, no force pushes,
 conversation resolution, disabled deletion, merge commits and app-bound checks.
 The v0.21.1 controller requires explicit empty REST user, team and App bypass lists.
@@ -133,8 +207,7 @@ The [published v0.21.2 controller](https://github.com/hobrian3/factorylight/rele
 can use the [exact GitHub branch rule](downstream-pilot.md#prepare-branch-protection)
 only when REST omits the field on a personal repository. A null, partial or populated REST field
 still blocks eligibility. A local upgrade does not change the controller pin.
-Duplicate required check names across attempts
-also block. Obtain a new reviewed head instead of repeatedly rerunning a check. Use a plan
+In that historical controller, duplicate required check names across attempts also block. Obtain a new reviewed head instead of repeatedly rerunning a check. Use a plan
 supporting these features and selected deployment branches for environments.
 Reject unsupported rulesets and queues. Never change a stricter rule for adoption.
 

@@ -8,19 +8,19 @@ Choose one path. None requires a model account, issue policy, worker or GitHub A
 
 | Your starting point | Read this guide | First result |
 | --- | --- | --- |
+| Ordinary pull requests (v0.25.0 incomplete) | [Preview GitHub Actions](downstream.md#start-with-read-only-verification) | Review the proposed callers and local CI hashes before [report qualification](downstream-pilot.md#built-in-token-pilot) |
 | Disposable shipping example | [Create a sample](getting-started.md) | Catch a missing fee at `$49.99`, correct it and replay the failure offline |
 | Existing repository | [Check one local rule](onboarding.md) | Compare project tests and [independent acceptance](onboarding.md#keep-independent-acceptance-separate) for the same edits |
-| Ordinary pull requests | [Preview read-only GitHub Actions](downstream.md#start-with-read-only-verification) | With owner approval, test the proposed merge against protected base cases |
 
 Local checks need Docker but no GitHub token. Metadata previews need neither.
-The hosted job uses Docker on GitHub-hosted Linux with `contents: read`. Actions usage can incur costs.
+The hosted PR verifier uses Docker on GitHub-hosted Linux with `contents: read`. Actions usage can incur costs.
 Keep existing CI and branch protections. A pass does not authorize a merge.
 
 ## Installation
 
-- **CLI:** [Verify the published wheel](onboarding.md#installation) and check your [workstation](reference.md#workstation-checks). The latest published release is v0.23.0.
-- **Source:** [Use matching reviewed source](../README.md#install) for image scripts. The v0.24.0 candidate is unpublished. Source documentation can describe features absent from the installed CLI.
-- **Actions:** [Check the reviewed workflow pin](downstream-pilot.md#verify-the-published-pin) independently. A CLI upgrade does not change it.
+- **CLI:** [Verify the published wheel](onboarding.md#installation) and check your [workstation](reference.md#workstation-checks). The latest confirmed published release is v0.23.0.
+- **Source:** [Use matching reviewed source](onboarding.md#matching-source) for image scripts. The v0.24.0 tag does not confirm publication. The v0.25.0 candidate is unpublished. Source documentation can describe features absent from the installed CLI.
+- **Actions:** [Check the reviewed workflow pin](downstream.md#start-with-read-only-verification) independently. A CLI upgrade does not change it.
 
 For other environments:
 
@@ -41,7 +41,8 @@ For other environments:
 ## Choose a task
 
 These advanced guides are optional. Review [credentials and permissions](github-delivery.md#choose-an-automation-level) before enabling automation.
-Issue delivery uses a private policy. The separate [ordinary PR controller](downstream-pilot.md) requires a dedicated App and live qualification.
+Issue delivery uses a private policy. Choose at most one merge owner per repository.
+[Built-in Actions](downstream-pilot.md#built-in-token-pilot) starts in report mode. The [legacy App controller](downstream-pilot.md#add-the-controller-in-report-mode) has a separate procedure.
 
 | I want to… | Authoritative guide | What to inspect |
 | --- | --- | --- |

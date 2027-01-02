@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/factorylight/releases) for published assets.
 
+## v0.25.0 — Ordinary pull requests (INCOMPLETE)
+
+- Preview GitHub Actions offline with `factory onboard --repo . --github-ci --automerge`. Review existing CI hashes and supply independent cases.
+- Start with reports using `GITHUB_TOKEN`. Live unattended merging remains unproven.
+- See the [draft release notes](.github/releases/v0.25.0.md) for replay restrictions and pending verification.
+
 ## v0.24.0 — Independent verification and simpler local adapters
 
 - Start with one business rule in a disposable example, an existing checkout or a read-only GitHub check.

@@ -21,7 +21,7 @@ Keep that shell open. Skip connected preparation and go directly to [local check
 ### Connected preparation
 
 In a dedicated shell, [verify and install the published wheel](onboarding.md#installation) unless already installed.
-Use the [matching reviewed checkout](../README.md#install) for the build script or source installation.
+Use the [matching reviewed checkout](onboarding.md#matching-source) for the build script or source installation.
 From the **FactoryLight source root**, with approved registry and package access, run:
 
 ```sh

@@ -1,6 +1,12 @@
 name: Reconcile protected downstream PRs
 description: Assess current GitHub evidence without a checkout or a candidate artifact
 inputs:
+  builtin:
+    description: Use only the repository job token
+    default: 'false'
+  token:
+    description: Repository job token for the built-in controller only
+    default: ''
   mode:
     description: Operator mode (report or merge)
     required: true
@@ -26,6 +32,9 @@ runs:
       shell: bash
       working-directory: ${{ runner.temp }}
       env:
+        FACTORYLIGHT_BUILTIN: ${{ inputs.builtin }}
+        FACTORYLIGHT_JOB_TOKEN: ${{ inputs.token }}
+        FACTORYLIGHT_WORKFLOW_SHA: ${{ github.workflow_sha }}
         FACTORYLIGHT_MODE: ${{ inputs.mode }}
         FACTORYLIGHT_PIN: ${{ inputs.pin }}
         FACTORYLIGHT_ACTION_REF: ${{ github.action_ref }}
